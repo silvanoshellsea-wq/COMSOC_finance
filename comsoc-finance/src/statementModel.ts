@@ -5,10 +5,13 @@ export type Plan = { id: string; category: string; name: string; quantity: numbe
 export type Event = { id: string; name: string; budget: number | null; categories: string[]; plans: Plan[] }
 export type Item = { name: string; quantity: number; price: number; planId?: string; account?: Account }
 export type ReceiptFile = File | { name: string; type: string; url: string }
+// items: positions in Entry.items that this receipt covers.
+// number: the receipt or OR number written on the paper receipt, if any.
+export type Receipt = { id: string; file: ReceiptFile; items: number[]; number?: string }
 export type Entry = {
   id: string; day: string; eventId: string; category: string; items: Item[]; kind: Kind;
   account: Account | 'Personal Funds'; status: Status; person: string; notes: string;
-  receipt?: ReceiptFile; receiptItemIndexes?: number[]; settles?: string; reverses?: string; review?: 'Verified' | 'Flagged'
+  receipts?: Receipt[]; settles?: string; reverses?: string; review?: 'Verified' | 'Flagged'; createdBy?: string
   history?: { id: string; at: string; detail: string }[]
 }
 export type Statement = {
@@ -22,9 +25,15 @@ export const kinds: Kind[] = ['Income', 'Expense', 'Reimbursement', 'Transfer', 
   'Loan repayment received', 'Loan repayment paid', 'Adjustment in', 'Adjustment out']
 export const incoming: Kind[] = ['Income', 'Loan received', 'Loan repayment received', 'Adjustment in']
 export const amount = (entry: Entry) => entry.items.reduce((sum, item) => sum + item.quantity * item.price, 0)
-export const linkedReceiptItems = (entry: Entry) => entry.receipt
-  ? entry.items.filter((_, index) => entry.receiptItemIndexes?.includes(index) ?? true)
-  : []
+export const receiptItems = (entry: Entry, receipt: Pick<Receipt, 'items'>) =>
+  entry.items.filter((_, index) => receipt.items.includes(index))
+export const maxReceipts = 10
+
+// Entries new in next are credited to userId; the server applies the same rule.
+export function stampCreator<T extends { entries: { id: string; createdBy?: string }[] }>(next: T, previous: T | undefined, userId: string): T {
+  const known = new Set(previous?.entries.map(({ id }) => id))
+  return { ...next, entries: next.entries.map((entry) => known.has(entry.id) ? entry : { ...entry, createdBy: userId }) }
+}
 export const itemAllocation = (event: Event) => event.plans.reduce((sum, plan) =>
   sum + (plan.cancelled ? 0 : plan.quantity * plan.price), 0)
 
@@ -90,10 +99,6 @@ export function worksheet(statement: Statement, event: Event) {
   ]
 }
 
-export function updateStatement(statements: Statement[], id: string, update: (statement: Statement) => Statement) {
-  return statements.map((statement) => statement.id === id ? update(statement) : statement)
-}
-
 export function postEntry(statement: Statement, entry: Entry): Statement {
   if (statement.archived) throw new Error('Reopen the statement before making changes.')
   if (!entry.items.length || entry.items.some((item) => !item.name.trim() || !Number.isSafeInteger(item.quantity) ||
@@ -101,7 +106,8 @@ export function postEntry(statement: Statement, entry: Entry): Statement {
     throw new Error('Enter a name, whole quantity from 1 to 999, and positive unit price for each item.')
   }
   if (!entry.person.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(entry.day)) throw new Error('Enter a date and person in charge.')
-  if (entry.receipt && !linkedReceiptItems(entry).length) throw new Error('Select at least one item covered by the receipt.')
+  if ((entry.receipts?.length ?? 0) > maxReceipts) throw new Error('Attach up to ' + maxReceipts + ' receipts per transaction.')
+  if (entry.receipts?.some((receipt) => !receiptItems(entry, receipt).length)) throw new Error('Select at least one item covered by each receipt.')
   if (entry.kind !== 'Expense' && entry.status !== 'Paid') throw new Error('Only expenses can be entered as unpaid.')
   if (entry.items.some((item) => item.account !== undefined &&
     (entry.kind !== 'Expense' || entry.status !== 'Paid' || !accounts.includes(item.account)))) {
@@ -130,14 +136,3 @@ export function postEntry(statement: Statement, entry: Entry): Statement {
   }
   return { ...statement, entries: [...statement.entries, entry] }
 }
-
-export const demoStatements: Statement[] = [
-  { id: 'semester', name: '2nd Semester Financial Statement', year: '2026–2027', description: 'Sample semester records',
-    archived: false, opening: { Cash: 200000, GCash: 100000 }, entries: [],
-    events: [{ id: 'academic', name: 'Academic Competition', budget: 180000,
-      categories: ['Materials', 'Food and Beverages', 'Prizes'],
-      plans: [{ id: 'food', category: 'Food and Beverages', name: 'Lunch', quantity: 10, price: 11000, cancelled: false }] }] },
-  { id: 'ccs', name: 'CCS Days Financial Statement', year: '2026–2027', description: 'Independent sample statement',
-    archived: false, opening: { Cash: 70000, GCash: 50000 }, entries: [],
-    events: [{ id: 'sports', name: 'Sports Festival', budget: 90000, categories: ['Venue', 'Equipment'], plans: [] }] },
-]

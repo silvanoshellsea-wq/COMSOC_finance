@@ -1,6 +1,21 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { demoStatements, finance, ledger, linkedReceiptItems, parseMoney, postEntry, updateStatement, worksheet } from '../src/statementModel.ts'
+import { finance, ledger, parseMoney, postEntry, receiptItems, stampCreator, worksheet } from '../src/statementModel.ts'
+
+function updateStatement(statements, id, update) {
+  return statements.map((statement) => statement.id === id ? update(statement) : statement)
+}
+
+const demoStatements = [
+  { id: 'semester', name: '2nd Semester Financial Statement', year: '2026–2027', description: 'Sample semester records',
+    archived: false, opening: { Cash: 200000, GCash: 100000 }, entries: [],
+    events: [{ id: 'academic', name: 'Academic Competition', budget: 180000,
+      categories: ['Materials', 'Food and Beverages', 'Prizes'],
+      plans: [{ id: 'food', category: 'Food and Beverages', name: 'Lunch', quantity: 10, price: 11000, cancelled: false }] }] },
+  { id: 'ccs', name: 'CCS Days Financial Statement', year: '2026–2027', description: 'Independent sample statement',
+    archived: false, opening: { Cash: 70000, GCash: 50000 }, entries: [],
+    events: [{ id: 'sports', name: 'Sports Festival', budget: 90000, categories: ['Venue', 'Equipment'], plans: [] }] },
+]
 
 const entry = {
   id: 'purchase', day: '2026-11-14', eventId: 'academic', category: 'Materials',
@@ -18,15 +33,25 @@ test('paid items can draw from different accounts inside one Ledger expense', ()
   assert.deepEqual(finance(reversed).balances, semester.opening)
 })
 
-test('one Ledger receipt can cover multiple selected items', () => {
+test('one Ledger transaction can hold several receipts, each covering selected items', () => {
   const [semester] = demoStatements
-  const receipt = new File(['sample'], 'receipt.png', { type: 'image/png' })
+  const file = new File(['sample'], 'receipt.png', { type: 'image/png' })
   const items = [...entry.items,
     { name: 'Tape', quantity: 1, price: 500 }, { name: 'Marker', quantity: 1, price: 250 }]
-  const posted = postEntry(semester, { ...entry, receipt, items, receiptItemIndexes: [0, 2] })
-  assert.deepEqual(linkedReceiptItems(posted.entries[0]).map((item) => item.name), ['Vellum Board', 'Marker'])
-  assert.equal(linkedReceiptItems({ ...entry, receipt, items }).length, 3)
-  assert.throws(() => postEntry(semester, { ...entry, receipt, receiptItemIndexes: [] }), /select at least one/i)
+  const receipts = [{ id: 'a', file, items: [0, 2] }, { id: 'b', file, items: [1] }]
+  const posted = postEntry(semester, { ...entry, items, receipts })
+  assert.deepEqual(posted.entries[0].receipts.map((receipt) => receiptItems(posted.entries[0], receipt).map(({ name }) => name)),
+    [['Vellum Board', 'Marker'], ['Tape']])
+  assert.throws(() => postEntry(semester, { ...entry, receipts: [{ id: 'c', file, items: [] }] }), /select at least one/i)
+  const many = Array.from({ length: 11 }, (_, index) => ({ id: String(index), file, items: [0] }))
+  assert.throws(() => postEntry(semester, { ...entry, receipts: many }), /up to 10/i)
+})
+
+test('only entries new to a save are credited to the saving user', () => {
+  const [semester] = demoStatements
+  const before = postEntry(semester, { ...entry, createdBy: 'treasurer' })
+  const after = stampCreator(postEntry(before, { ...entry, id: 'second', createdBy: 'treasurer' }), before, 'auditor')
+  assert.deepEqual(after.entries.map(({ createdBy }) => createdBy), ['treasurer', 'auditor'])
 })
 
 test('item-based event allocation rolls up active plans while Ledger activity drives spending', () => {
