@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 160">
+  <defs>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="5"/></filter>
+    <radialGradient id="petal" cx="50%" cy="15%" r="85%">
+      <stop offset="0" stop-color="#ffffff"/><stop offset=".55" stop-color="#e8eeff"/><stop offset="1" stop-color="#b4c3f4"/>
+    </radialGradient>
+    <!-- A bell-shaped flower opening upward on a thin stem; origin at the base of the bloom. -->
+    <g id="flower">
+      <path d="M0 18C-1 34 2 50 0 70" stroke="#dfe6ff" stroke-opacity=".5" stroke-width="1.6" fill="none"/>
+      <path d="M0 20C-6 12-16 4-20-10C-12-6-6-12 0-13C6-12 12-6 20-10C16 4 6 12 0 20Z" fill="url(#petal)"/>
+      <ellipse cx="0" cy="-10" rx="15.5" ry="4.5" fill="#d3dcff"/>
+      <path d="M0 18V-8M-7 14L-12-8M7 14L12-8" stroke="#9fb1ec" stroke-opacity=".55" stroke-width=".8" fill="none"/>
+    </g>
+  </defs>
+  <g filter="url(#glow)" opacity=".8">
+    <use href="#flower" transform="translate(48 96) rotate(-14) scale(1.3)"/>
+    <use href="#flower" transform="translate(112 78) rotate(5) scale(1.65)"/>
+    <use href="#flower" transform="translate(176 104) rotate(18) scale(1.1)"/>
+  </g>
+  <use href="#flower" transform="translate(48 96) rotate(-14) scale(1.3)"/>
+  <use href="#flower" transform="translate(112 78) rotate(5) scale(1.65)"/>
+  <use href="#flower" transform="translate(176 104) rotate(18) scale(1.1)"/>
+</svg>

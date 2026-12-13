@@ -5,6 +5,10 @@ const themes = {
   dark: 'Dark',
   cherry: 'Cherry',
   'cherry-dark': 'Cherry Dark',
+  lace: 'Lace',
+  'lace-dark': 'Lace Dark',
+  dove: 'Dove',
+  'dove-dark': 'Dove Dark',
 } as const
 type Theme = keyof typeof themes
 const storageKey = 'comsoc-finance-theme'

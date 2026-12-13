@@ -44,7 +44,7 @@
     --finance-wave-size: 9rem 4rem;
   }
 
-  :root[data-theme="dark"], :root[data-theme="cherry-dark"] {
+  :root[data-theme="dark"], :root[data-theme="cherry-dark"], :root[data-theme="lace-dark"], :root[data-theme="dove-dark"] {
     color-scheme: dark;
     --theme-bg: #1a1722;
     --theme-surface: #231e2d;
@@ -174,12 +174,196 @@
     --cherry-canvas: linear-gradient(145deg, #381d1b 4%, #2b211a 48%, #212d19 96%);
   }
 
+  /* Lace: strawberry-milk pinks, a red-ribbon accent, eyelet lace and bows. */
+  :root[data-theme="lace"] {
+    --theme-bg: #fdf1f4;
+    --theme-surface: #fffafb;
+    --theme-text: #4a2632;
+    --theme-muted: #7f5563;
+    --theme-accent: #c93c62;
+    --theme-accent-hover: #a92f50;
+    --theme-on-accent: #fff;
+    --theme-link: #b2335a;
+    --theme-line: #f2cdd8;
+    --theme-input-line: #e3a9bb;
+    --theme-selected: #fbdde6;
+    --theme-hover: #fce8ee;
+    --theme-row-hover: #fdeef2;
+    --theme-soft: #fff4f7;
+    --theme-badge-text: #6b2c41;
+    --theme-danger: #b3263f;
+    --theme-danger-hover: #8f1d32;
+    --theme-error: #b3263f;
+    --tone-in: #2f7656;
+    --tone-out: #b3263f;
+    --tone-owed: #94600a;
+    --band: #f7bccd;
+    --band-text: #5a1d32;
+    --band-muted: #8c4760;
+    --finance-wave-ink: rgb(255 255 255 / 55%);
+    --finance-lavender: #f7bccd;
+    --finance-periwinkle: #e88aa6;
+    --finance-sea-glass: #f3c6a8;
+    --finance-mist: #fde4ec;
+    --finance-ivory: #fffafb;
+    --lace-rose: #e27b9a;
+    --lace-ribbon: #d43f66;
+    --lace-card-a: #fde3eb;
+    --lace-card-b: #f6b3c7;
+    --lace-eyelets:
+      radial-gradient(circle, rgb(255 255 255 / 85%) 0 2.5px, transparent 3px) 0 0 / 22px 22px,
+      radial-gradient(circle, rgb(226 123 154 / 22%) 0 1.5px, transparent 2px) 11px 11px / 22px 22px;
+  }
+
+  /* Dove: misty periwinkle and lilac light, deep plum and magenta accents, halo rings. */
+  :root[data-theme="dove"] {
+    --theme-bg: #eceef9;
+    --theme-surface: #fbfbff;
+    --theme-text: #2b2140;
+    --theme-muted: #665c80;
+    --theme-accent: #5c3f8f;
+    --theme-accent-hover: #4a3175;
+    --theme-on-accent: #fff;
+    --theme-link: #8a3a7c;
+    --theme-line: #d9d9ef;
+    --theme-input-line: #bdb9dc;
+    --theme-selected: #e6e0f6;
+    --theme-hover: #ecebf8;
+    --theme-row-hover: #f1eefb;
+    --theme-soft: #f5f4fd;
+    --theme-badge-text: #43306b;
+    --theme-danger: #a3294f;
+    --theme-danger-hover: #82203f;
+    --theme-error: #a3294f;
+    --tone-in: #2f6f73;
+    --tone-out: #a3294f;
+    --tone-owed: #8a5a12;
+    --band: #a9afdc;
+    --band-text: #241a3a;
+    --band-muted: #4d4372;
+    --finance-wave-ink: rgb(255 255 255 / 50%);
+    --finance-lavender: #d4b6e6;
+    --finance-periwinkle: #a9afdc;
+    --finance-sea-glass: #b9c6ec;
+    --finance-mist: #e9e6f8;
+    --finance-ivory: #fbfbff;
+    --dove-plum: #3b2752;
+    --dove-magenta: #b0457f;
+    --dove-lilac: #d4b6e6;
+    --dove-card-a: #eeeafb;
+    --dove-card-b: #c8bfe9;
+    --dove-sky:
+      radial-gradient(circle, rgb(255 255 255 / 90%) 0 1.2px, transparent 1.8px) 0 0 / 46px 46px,
+      radial-gradient(circle, rgb(176 69 127 / 18%) 0 1px, transparent 1.6px) 23px 23px / 46px 46px,
+      radial-gradient(ellipse 60% 45% at 85% 0%, rgb(212 182 230 / 55%), transparent 70%),
+      radial-gradient(ellipse 55% 40% at 0% 100%, rgb(169 175 220 / 45%), transparent 70%);
+  }
+
+  /* Dove Dark: a blue and purple night gradient that fades into white light, threads of light, glowing white flowers. */
+  :root[data-theme="dove-dark"] {
+    --theme-bg: #0b1132;
+    --theme-surface: #151d4c;
+    --theme-text: #e9edff;
+    --theme-muted: #aab4de;
+    --theme-accent: #7a5cf0;
+    --theme-accent-hover: #8d72f5;
+    --theme-on-accent: #fff;
+    --theme-link: #d4c4ff;
+    --theme-line: #2d3873;
+    --theme-input-line: #46528f;
+    --theme-selected: #27306c;
+    --theme-hover: #1f285b;
+    --theme-row-hover: #1d2554;
+    --theme-soft: #121943;
+    --theme-badge-text: #dfe4ff;
+    --theme-danger: #ff9bbd;
+    --theme-danger-hover: #ffb3cc;
+    --theme-error: #ff9bbd;
+    --tone-in: #8fe3c7;
+    --tone-out: #ff9bbd;
+    --tone-owed: #f3cf7a;
+    --band: #18225a;
+    --band-text: #f3f5ff;
+    --band-muted: #c6cdf3;
+    --finance-wave-ink: rgb(200 212 255 / 12%);
+    --finance-lavender: #27306c;
+    --finance-periwinkle: #3b4796;
+    --finance-sea-glass: #46528f;
+    --finance-mist: #1a2257;
+    --finance-ivory: #151d4c;
+    --dove-magenta: #e4e0ff;
+    --dove-blue: #4f6bf0;
+    --dove-night:
+      linear-gradient(118deg, transparent calc(50% - .5px), rgb(222 208 160 / 16%) 50%, transparent calc(50% + .5px)),
+      linear-gradient(103deg, transparent calc(38% - .5px), rgb(200 214 255 / 12%) 38%, transparent calc(38% + .5px)),
+      linear-gradient(132deg, transparent calc(64% - .5px), rgb(222 208 160 / 12%) 64%, transparent calc(64% + .5px)),
+      linear-gradient(76deg, transparent calc(70% - .5px), rgb(200 214 255 / 10%) 70%, transparent calc(70% + .5px)),
+      radial-gradient(circle, rgb(255 255 255 / 55%) 0 1px, transparent 1.6px) 0 0 / 60px 60px,
+      radial-gradient(ellipse 55% 45% at 10% 0%, rgb(120 150 255 / 40%), transparent 70%),
+      radial-gradient(ellipse 50% 40% at 95% 15%, rgb(170 110 240 / 30%), transparent 70%),
+      radial-gradient(ellipse 60% 45% at 85% 100%, rgb(235 235 255 / 26%), transparent 70%),
+      radial-gradient(ellipse 45% 35% at 0% 100%, rgb(140 90 220 / 25%), transparent 70%),
+      linear-gradient(160deg, #22327f, #2a1f6e 38%, #3b2a7c 68%, #6a64a8);
+  }
+
+  :root[data-theme="lace-dark"] {
+    --theme-bg: #22141a;
+    --theme-surface: #2e1c24;
+    --theme-text: #fbe8ef;
+    --theme-muted: #d9aebe;
+    --theme-accent: #c94a6f;
+    --theme-accent-hover: #d95d81;
+    --theme-on-accent: #fff;
+    --theme-link: #ffa3bf;
+    --theme-line: #53313f;
+    --theme-input-line: #7a4b5d;
+    --theme-selected: #4b2636;
+    --theme-hover: #3e2430;
+    --theme-row-hover: #3a222d;
+    --theme-soft: #281820;
+    --theme-badge-text: #fbd2df;
+    --theme-danger: #ff8fa6;
+    --theme-danger-hover: #ffa8b9;
+    --theme-error: #ff8fa6;
+    --tone-in: #8fd6b0;
+    --tone-out: #ff8fa6;
+    --tone-owed: #f0c068;
+    --band: #5c2a3e;
+    --band-text: #ffe9f1;
+    --band-muted: #e8b4c7;
+    --finance-wave-ink: rgb(255 214 228 / 12%);
+    --finance-lavender: #5c2a3e;
+    --finance-periwinkle: #8a3d5a;
+    --finance-sea-glass: #7a4b5d;
+    --finance-mist: #3a2029;
+    --finance-ivory: #2e1c24;
+    --lace-rose: #e889a6;
+    --lace-ribbon: #ff6f96;
+    --lace-card-a: #3e2230;
+    --lace-card-b: #6b2e47;
+    --lace-eyelets:
+      radial-gradient(circle, rgb(255 214 228 / 9%) 0 2.5px, transparent 3px) 0 0 / 22px 22px,
+      radial-gradient(circle, rgb(232 137 166 / 14%) 0 1.5px, transparent 2px) 11px 11px / 22px 22px;
+  }
+
   body {
     @apply min-h-screen bg-[var(--theme-bg)] font-sans text-[var(--theme-text)] antialiased;
   }
 
   :root:is([data-theme="cherry"], [data-theme="cherry-dark"]) body {
     background: var(--cherry-botanical), var(--cherry-canvas);
+  }
+
+  :root:is([data-theme="lace"], [data-theme="lace-dark"]) body {
+    background: var(--lace-eyelets), var(--theme-bg);
+  }
+
+  :root[data-theme="dove"] body {
+    background: var(--dove-sky), var(--theme-bg);
+  }
+
+  :root[data-theme="dove-dark"] body {
+    background: var(--dove-night) fixed;
   }
 
   :focus-visible {

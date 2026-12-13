@@ -540,3 +540,135 @@
   .statement-demo .demo-folder-open { grid-template-columns: auto minmax(0, 1fr) auto; gap: .4rem .65rem; }
   .demo-folder-balances { grid-row: 2; grid-column: 2 / -1; }
 }
+
+/* Lace theme decorations */
+:root:is([data-theme="lace"], [data-theme="lace-dark"]) :is(.statement-demo, .demo-fullscreen) { background: var(--lace-eyelets), var(--theme-bg); }
+:root:is([data-theme="lace"], [data-theme="lace-dark"]) .demo-band { position: relative; z-index: 1; }
+/* Scalloped lace hem under the header, with a row of eyelet holes above it. */
+:root:is([data-theme="lace"], [data-theme="lace-dark"]) .demo-band::after {
+  content: ""; position: absolute; inset-inline: 0; bottom: -10px; height: 10px; pointer-events: none;
+  background: radial-gradient(circle at 50% 0, var(--band) 0 9px, transparent 9.5px) 0 0 / 18px 10px repeat-x;
+}
+:root:is([data-theme="lace"], [data-theme="lace-dark"]) .demo-band::before {
+  content: ""; position: absolute; inset-inline: 0; bottom: 5px; height: 6px; pointer-events: none;
+  background: radial-gradient(circle, var(--theme-bg) 0 2px, transparent 2.5px) 0 0 / 18px 6px repeat-x;
+}
+/* The owner's sticker picture beside the statement name. */
+:root:is([data-theme="lace"], [data-theme="lace-dark"]) .demo-band-title h1::after {
+  content: ""; display: inline-block; width: 3.4rem; height: 3.4rem; margin-inline-start: .7rem; vertical-align: middle;
+  border: 3px solid var(--band-text); border-radius: 50%; box-shadow: 0 2px 8px rgb(90 29 50 / 25%);
+  background: #fff url("../assets/lace-sticker.png") center / 112% no-repeat;
+}
+@media (max-width: 700px) { :root:is([data-theme="lace"], [data-theme="lace-dark"]) .demo-band-title h1::after { width: 2.6rem; height: 2.6rem; } }
+/* Stitched lace outline inside cards, tables and pop-ups. */
+:root:is([data-theme="lace"], [data-theme="lace-dark"]) :is(.demo-panel, .demo-sheet, .demo-entry-dialog) {
+  border-color: var(--theme-line);
+  outline: 1.5px dashed color-mix(in srgb, var(--lace-rose) 45%, transparent); outline-offset: -6px;
+}
+:root:is([data-theme="lace"], [data-theme="lace-dark"]) .demo-entry-dialog {
+  background: radial-gradient(circle at 50% 0, var(--band) 0 7px, transparent 7.5px) 0 0 / 14px 8px repeat-x, var(--theme-surface);
+}
+:root:is([data-theme="lace"], [data-theme="lace-dark"]) .demo-balance {
+  /* Same three layers as the default card, so the wave tile size lines up. */
+  background-image: linear-gradient(90deg, var(--lace-card-a), color-mix(in srgb, var(--lace-card-a) 80%, transparent) 60%, transparent),
+    var(--finance-waves), linear-gradient(125deg, var(--lace-card-a), var(--lace-card-b));
+  border-color: var(--theme-input-line);
+  color: var(--theme-text);
+}
+:root:is([data-theme="lace"], [data-theme="lace-dark"]) .demo-balance :is(h2, dt) { color: var(--theme-muted); }
+:root:is([data-theme="lace"], [data-theme="lace-dark"]) .demo-budget { border-block-start: .2rem solid var(--lace-ribbon); }
+:root:is([data-theme="lace"], [data-theme="lace-dark"]) .demo-flow { border-block-start: .2rem solid var(--lace-rose); }
+:root:is([data-theme="lace"], [data-theme="lace-dark"]) .demo-sheet thead th { background: var(--theme-soft); }
+:root:is([data-theme="lace"], [data-theme="lace-dark"]) .statement-demo progress { appearance: none; height: .6rem; border: 0; border-radius: 1rem; background: var(--theme-selected); overflow: hidden; }
+:root:is([data-theme="lace"], [data-theme="lace-dark"]) .statement-demo progress::-webkit-progress-bar { background: var(--theme-selected); border-radius: 1rem; }
+:root:is([data-theme="lace"], [data-theme="lace-dark"]) .statement-demo progress::-webkit-progress-value { background: var(--lace-ribbon); border-radius: 1rem; }
+:root:is([data-theme="lace"], [data-theme="lace-dark"]) .statement-demo progress::-moz-progress-bar { background: var(--lace-ribbon); border-radius: 1rem; }
+
+/* Dove theme decorations */
+:root[data-theme="dove"] :is(.statement-demo, .demo-fullscreen) { background: var(--dove-sky), var(--theme-bg); background-attachment: fixed; }
+/* Header: periwinkle to lilac haze with a glowing halo ring at the right. */
+:root[data-theme="dove"] .demo-band {
+  background:
+    radial-gradient(circle at 88% 30%, transparent 0 4.2rem, rgb(255 255 255 / 85%) 4.3rem 4.45rem, rgb(255 255 255 / 25%) 4.6rem, transparent 5.6rem),
+    radial-gradient(circle at 88% 30%, transparent 0 6.3rem, rgb(255 255 255 / 45%) 6.4rem 6.5rem, transparent 6.9rem),
+    radial-gradient(circle at 88% 30%, rgb(255 255 255 / 55%), transparent 9rem),
+    linear-gradient(115deg, #9ea6d8, #b7b4e2 45%, var(--dove-lilac));
+  box-shadow: inset 0 -1px 0 rgb(255 255 255 / 60%);
+}
+:root[data-theme="dove"] .demo-band-title h1 { color: var(--dove-plum); text-shadow: 0 0 18px rgb(255 255 255 / 70%); }
+/* Frosted glass cards with a faint inner glow. */
+:root[data-theme="dove"] :is(.demo-panel, .demo-sheet) {
+  border-color: rgb(255 255 255 / 80%);
+  background: color-mix(in srgb, var(--theme-surface) 78%, transparent);
+  backdrop-filter: blur(6px);
+  box-shadow: inset 0 0 0 1px rgb(169 175 220 / 35%), 0 8px 24px rgb(92 63 143 / 10%);
+}
+:root[data-theme="dove"] .demo-entry-dialog { border-top: .25rem solid var(--dove-magenta); }
+:root[data-theme="dove"] .demo-balance {
+  background-image: linear-gradient(90deg, var(--dove-card-a), color-mix(in srgb, var(--dove-card-a) 80%, transparent) 60%, transparent),
+    var(--finance-waves), linear-gradient(125deg, var(--dove-card-a), var(--dove-card-b));
+  border-color: rgb(255 255 255 / 85%);
+  color: var(--theme-text);
+}
+:root[data-theme="dove"] .demo-balance :is(h2, dt) { color: var(--theme-muted); }
+:root[data-theme="dove"] .demo-budget { border-block-start: .2rem solid var(--dove-magenta); }
+:root[data-theme="dove"] .demo-flow { border-block-start: .2rem solid var(--theme-accent); }
+:root[data-theme="dove"] .demo-sheet thead th { background: color-mix(in srgb, var(--theme-soft) 85%, transparent); }
+:root[data-theme="dove"] .statement-demo .demo-rail button[aria-current="page"] {
+  background: linear-gradient(160deg, var(--theme-accent), var(--dove-magenta)); box-shadow: 0 0 14px rgb(176 69 127 / 35%);
+}
+:root[data-theme="dove"] .statement-demo progress { appearance: none; height: .6rem; border: 0; border-radius: 1rem; background: var(--theme-selected); overflow: hidden; }
+:root[data-theme="dove"] .statement-demo progress::-webkit-progress-bar { background: var(--theme-selected); border-radius: 1rem; }
+:root[data-theme="dove"] .statement-demo progress::-webkit-progress-value { background: linear-gradient(90deg, var(--theme-accent), var(--dove-magenta)); border-radius: 1rem; }
+:root[data-theme="dove"] .statement-demo progress::-moz-progress-bar { background: linear-gradient(90deg, var(--theme-accent), var(--dove-magenta)); border-radius: 1rem; }
+
+/* Dove Dark decorations */
+/* Glowing flowers rise from the bottom corners above the night gradient. */
+:root[data-theme="dove-dark"] :is(.statement-demo, .demo-fullscreen) {
+  background:
+    url("../assets/dove-flowers.svg") left -1.5rem bottom -1rem / 19rem auto no-repeat fixed,
+    url("../assets/dove-flowers.svg") right -2rem bottom -2.5rem / 15rem auto no-repeat fixed,
+    var(--dove-night) fixed;
+}
+/* Header: the owner's dove picture under a dark-blue veil so the text stays readable. */
+:root[data-theme="dove-dark"] .demo-band {
+  background:
+    linear-gradient(90deg, rgb(14 18 64 / 88%), rgb(48 24 96 / 58%) 50%, rgb(225 225 255 / 18%)),
+    url("../assets/dove-sky.jpg") center 48% / cover no-repeat, var(--band);
+  box-shadow: inset 0 -1px 0 rgb(200 214 255 / 30%), 0 10px 30px rgb(4 7 26 / 45%);
+}
+:root[data-theme="dove-dark"] .demo-band-title h1 { text-shadow: 0 0 22px rgb(190 150 255 / 65%); }
+:root[data-theme="dove-dark"] .statement-demo button.demo-primary { background: linear-gradient(120deg, var(--dove-blue), var(--theme-accent)); border-color: transparent; box-shadow: 0 0 14px rgb(225 225 255 / 25%); }
+/* Frosted midnight glass. */
+:root[data-theme="dove-dark"] :is(.demo-panel, .demo-sheet) {
+  border-color: rgb(190 205 255 / 22%);
+  background: rgb(30 24 82 / 58%);
+  backdrop-filter: blur(8px);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 8%), 0 10px 30px rgb(4 7 26 / 40%);
+}
+:root[data-theme="dove-dark"] .demo-entry-dialog { border-top: .25rem solid var(--dove-magenta); }
+:root[data-theme="dove-dark"] .demo-balance {
+  background-image: linear-gradient(90deg, #1c2366, rgb(28 35 102 / 75%) 55%, transparent),
+    var(--finance-waves), linear-gradient(125deg, #2b3a9e, #5a35a8 55%, #b9b4ec);
+  border-color: rgb(190 205 255 / 28%);
+  color: var(--theme-text);
+}
+:root[data-theme="dove-dark"] .demo-balance :is(h2, dt) { color: var(--theme-muted); }
+:root[data-theme="dove-dark"] .demo-budget { border-block-start: .2rem solid var(--dove-magenta); }
+:root[data-theme="dove-dark"] .demo-flow { border-block-start: .2rem solid var(--dove-blue); }
+:root[data-theme="dove-dark"] .demo-sheet thead th { background: rgb(36 26 90 / 85%); }
+:root[data-theme="dove-dark"] .statement-demo .demo-rail { background: linear-gradient(180deg, rgb(14 18 64 / 88%), rgb(46 32 110 / 88%) 60%, rgb(84 74 150 / 88%)); backdrop-filter: blur(8px); }
+:root[data-theme="dove-dark"] .statement-demo .demo-rail button[aria-current="page"] {
+  background: linear-gradient(160deg, var(--dove-blue), var(--theme-accent)); box-shadow: 0 0 16px rgb(225 225 255 / 45%);
+}
+:root[data-theme="dove-dark"] .statement-demo progress { appearance: none; height: .6rem; border: 0; border-radius: 1rem; background: var(--theme-selected); overflow: hidden; }
+:root[data-theme="dove-dark"] .statement-demo progress::-webkit-progress-bar { background: var(--theme-selected); border-radius: 1rem; }
+:root[data-theme="dove-dark"] .statement-demo progress::-webkit-progress-value { background: linear-gradient(90deg, var(--dove-blue), var(--theme-accent), var(--dove-magenta)); border-radius: 1rem; }
+:root[data-theme="dove-dark"] .statement-demo progress::-moz-progress-bar { background: linear-gradient(90deg, var(--dove-blue), var(--theme-accent), var(--dove-magenta)); border-radius: 1rem; }
+@media (max-width: 700px) {
+  :root[data-theme="dove-dark"] :is(.statement-demo, .demo-fullscreen) {
+    background:
+      url("../assets/dove-flowers.svg") left -1.5rem bottom 3.5rem / 13rem auto no-repeat fixed,
+      var(--dove-night) fixed;
+  }
+}
