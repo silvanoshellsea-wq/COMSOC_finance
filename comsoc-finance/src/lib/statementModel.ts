@@ -136,3 +136,5 @@ export function postEntry(statement: Statement, entry: Entry): Statement {
   }
   return { ...statement, entries: [...statement.entries, entry] }
 }
+
+export type Change = (update: (statement: Statement) => Statement) => void

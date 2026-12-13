@@ -1,11 +1,11 @@
+import { RecordForm } from './components/RecordForm'
+import { ThemePicker } from './components/ThemePicker'
+import { api, passwordFields } from './lib/api'
+import type { Session } from './lib/api'
+import { Workspace } from './pages/Workspace'
 import { useEffect, useState } from 'react'
-import { api, passwordFields } from './api'
-import type { Session } from './api'
-import { RecordForm } from './Records'
-import StatementDemo from './StatementDemo'
-import ThemePicker from './ThemePicker'
 
-export default function App() {
+export function App() {
   const [session, setSession] = useState<Session>()
   const [error, setError] = useState('')
 
@@ -21,7 +21,7 @@ export default function App() {
   useEffect(() => { void reload() }, [])
 
   if (session?.user) {
-    return <StatementDemo user={session.user} receiptUploads={session.receiptUploads} databaseReceipts={session.databaseReceipts}
+    return <Workspace user={session.user} receiptUploads={session.receiptUploads} databaseReceipts={session.databaseReceipts}
       browserPasswordDerivation={session.browserPasswordDerivation} reloadSession={reload}
       onLogout={async () => { await api('logout', {}); await reload() }} />
   }

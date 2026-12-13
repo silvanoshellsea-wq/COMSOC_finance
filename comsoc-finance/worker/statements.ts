@@ -1,9 +1,9 @@
 import type { RuntimeEnv, User } from './auth.js'
 import { HttpError, json } from './http.js'
 import { receiptFileLimit } from './receiptMetrics.js'
-import { matchesLedgerEntry } from '../src/ledgerSearch.js'
-import { maxReceipts, stampCreator } from '../src/statementModel.js'
-import type { Entry, Statement } from '../src/statementModel.js'
+import { matchesLedgerEntry } from '../src/lib/ledgerSearch.js'
+import { maxReceipts, stampCreator } from '../src/lib/statementModel.js'
+import type { Entry, Statement } from '../src/lib/statementModel.js'
 
 type StoredReceipt = { id: string; key: string; name: string; type: string; items: number[]; number?: string }
 type StoredEntry = Omit<Entry, 'receipts'> & { receipts?: StoredReceipt[] }

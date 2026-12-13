@@ -1,6 +1,8 @@
-import { money } from './api'
-import { finance, movements } from './statementModel'
-import type { Statement } from './statementModel'
+import { receiptNames } from '../components/Receipts'
+import { downloadCsv } from '../lib/csv'
+import { money } from '../lib/format'
+import { amount, finance, ledger, movements } from '../lib/statementModel'
+import type { Statement } from '../lib/statementModel'
 
 function movementByMonth(statement: Statement) {
   const months = new Map<string, { incoming: number; outgoing: number }>()
@@ -20,7 +22,7 @@ function movementByMonth(statement: Statement) {
 const width = (amount: number, scale: number) => (amount / Math.max(1, scale)) * 100 + '%'
 const monthFormat = new Intl.DateTimeFormat('en-PH', { month: 'short', year: 'numeric', timeZone: 'UTC' })
 
-export default function StatementReports({ statement, download, openEvent }: {
+export function Reports({ statement, download, openEvent }: {
   statement: Statement; download: () => void; openEvent: (id: string) => void
 }) {
   const totals = finance(statement)
@@ -90,4 +92,49 @@ export default function StatementReports({ statement, download, openEvent }: {
       ))}</ul> : <p>No event budgets yet.</p>}
     </section>
   </div>
+}
+
+
+export function exportStatement(statement: Statement) {
+  const totals = finance(statement)
+  const php = (centavos: number) => centavos / 100
+  const events = new Map(statement.events.map(({ id, name }) => [id, name]))
+  const entries = ledger(statement)
+  const name = statement.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'statement'
+  downloadCsv(name + '-consolidated.csv', [
+    ['Consolidated Financial Statement', statement.name],
+    ['Academic year', statement.year],
+    ['Data source', 'Saved workspace'],
+    [],
+    ['Financial Summary', 'PHP'],
+    ['Opening Cash', php(statement.opening.Cash)], ['Opening GCash', php(statement.opening.GCash)],
+    ['Recorded Cash', php(totals.balances.Cash)], ['Recorded GCash', php(totals.balances.GCash)],
+    ['Funds received', php(totals.received)], ['Expenses paid', php(totals.spent)],
+    ['Outstanding payments', php(totals.payments)], ['Reimbursements owed', php(totals.reimbursements)],
+    ['Total allocated', php(totals.allocated)], ['Unallocated budget', php(totals.unallocated)],
+    ['Available event budget', php(totals.available)], ['Projected remaining', php(totals.projected)],
+    [],
+    ['Final Allocation'],
+    ['Event', 'Allocated (PHP)', 'Spent (PHP)', 'To Pay (PHP)', 'Available (PHP)'],
+    ...statement.events.map((event) => {
+      const total = finance(statement, event.id)
+      return [event.name, php(total.allocated), php(total.spent), php(total.payments + total.reimbursements), php(total.available)]
+    }),
+    [],
+    ['General Ledger'],
+    ['Date', 'Transaction ID', 'Event', 'Category', 'Items', 'Type', 'Payment status', 'Person in charge', 'Amount (PHP)',
+      'Cash change (PHP)', 'GCash change (PHP)', 'Cash after (PHP)', 'GCash after (PHP)', 'Receipt filename', 'Notes'],
+    ...entries.map(({ entry, balances }) => {
+      const delta = movements(entry)
+      return [
+        entry.day, entry.id, events.get(entry.eventId) ?? '', entry.category, entry.items.map(({ name, quantity }) => quantity + ' × ' + name).join(' / '),
+        entry.reverses ? 'Reversal of ' + entry.reverses : entry.kind, entry.status, entry.person, php(amount(entry)),
+        php(delta.Cash), php(delta.GCash), php(balances.Cash), php(balances.GCash), receiptNames(entry), entry.notes,
+      ]
+    }),
+    [],
+    ['Cash Reconciliation'],
+    ['Date', 'Account', 'Recorded (PHP)', 'Counted (PHP)', 'Difference (PHP)', 'Notes'],
+    ...(statement.counts ?? []).map((count) => [count.day, count.account, php(count.expected), php(count.actual), php(count.actual - count.expected), count.notes]),
+  ])
 }

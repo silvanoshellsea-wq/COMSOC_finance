@@ -28,7 +28,3 @@ export async function api<T>(resource: string, data?: FormData | Record<string, 
   if (!response.ok) throw new Error(result.error ?? 'Request failed.')
   return result as T
 }
-
-export function money(value: number) {
-  return new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(value / 100)
-}

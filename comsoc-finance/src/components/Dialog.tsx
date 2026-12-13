@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef } from 'react'
 import type { ReactNode } from 'react'
 
-export default function StatementDialog({ title, close, children }: {
+export function Dialog({ title, close, children }: {
   title: string; close: () => void; children: (dismiss: () => void) => ReactNode
 }) {
   const ref = useRef<HTMLDialogElement>(null)

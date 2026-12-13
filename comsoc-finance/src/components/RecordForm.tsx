@@ -1,6 +1,6 @@
+import { api } from '../lib/api'
 import { useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { api } from './api'
 
 export type Option = { value: string; label: string }
 export type Field = {

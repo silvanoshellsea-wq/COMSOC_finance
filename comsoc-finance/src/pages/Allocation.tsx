@@ -1,11 +1,12 @@
+import type { Event } from '../lib/statementModel'
+import { Dialog } from '../components/Dialog'
+import { ReceiptButton, receiptLabel } from '../components/Receipts'
+import { Sheet } from '../components/Sheet'
+import { money, value } from '../lib/format'
+import { finance, itemAllocation, parseMoney, worksheet } from '../lib/statementModel'
+import type { Change, Plan, Statement } from '../lib/statementModel'
 import { useId, useState } from 'react'
 import type { FormEvent } from 'react'
-import StatementDialog from './StatementDialog'
-import { money } from './api'
-import { finance, itemAllocation, parseMoney, worksheet } from './statementModel'
-import type { Event, Plan, Statement } from './statementModel'
-import { ReceiptButton, Sheet, receiptLabel, value } from './StatementLedger'
-import type { Change } from './StatementLedger'
 
 type Line = ReturnType<typeof worksheet>[number]
 
@@ -19,7 +20,7 @@ function AllocationIcon({ label, icon, onClick, add = false }: {
   </button>
 }
 
-export default function StatementAllocation({ statement, change, edit, eventId, openEvent, openLedger, startAdding = false }: {
+export function Allocation({ statement, change, edit, eventId, openEvent, openLedger, startAdding = false }: {
   statement: Statement; change: Change; edit: boolean; eventId: string;
   openEvent: (id: string) => void; openLedger: (eventId: string, entryId?: string) => void; startAdding?: boolean
 }) {
@@ -51,7 +52,7 @@ export default function StatementAllocation({ statement, change, edit, eventId, 
         return { id: event.id, open: () => openEvent(event.id), cells: [<button key="event" className="demo-link" onClick={() => openEvent(event.id)}>{event.name}</button>,
           money(totals.allocated), money(totals.spent), money(totals.payments + totals.reimbursements), money(totals.available)] }
       })} />
-    {edit && adding && <StatementDialog title="Add event" close={() => setAdding(false)}>{(dismiss) =>
+    {edit && adding && <Dialog title="Add event" close={() => setAdding(false)}>{(dismiss) =>
       <form className="demo-form" onSubmit={(e) => addEvent(e, dismiss)}>
         <label>Event name<input name="name" required maxLength={120} /></label>
         <label>Approved budget cap (PHP, optional)<input name="budget" inputMode="decimal" /></label>
@@ -60,7 +61,7 @@ export default function StatementAllocation({ statement, change, edit, eventId, 
         <div className="demo-actions demo-span"><button className="demo-primary">Create event</button>
           <button type="button" onClick={dismiss}>Cancel</button></div>
       </form>
-    }</StatementDialog>}
+    }</Dialog>}
   </div>
 }
 
@@ -135,7 +136,7 @@ function Worksheet({ event, statement, change, edit, back, openLedger, startAddi
           </div>,
         ] }
       })} />
-    {shown && <StatementDialog title={shown.name + (shown.plan ? ' · items bought' : ' · unplanned purchase')} close={() => setViewing('')}>{() =>
+    {shown && <Dialog title={shown.name + (shown.plan ? ' · items bought' : ' · unplanned purchase')} close={() => setViewing('')}>{() =>
       <div className="grid gap-4">
         <dl className="demo-ledger-summary">
           <div><dt>Allocated</dt><dd>{money(shown.allocated)}</dd></div>
@@ -165,7 +166,7 @@ function Worksheet({ event, statement, change, edit, back, openLedger, startAddi
           </div>
         })()}
       </div>
-    }</StatementDialog>}
+    }</Dialog>}
     {edit && adding && <PlanDialog event={event} editing={editing}
       remaining={unassigned === null ? null : unassigned + (editing ? editing.quantity * editing.price : 0)}
       lockCategory={Boolean(editing && lines.find((line) => line.plan?.id === editing.id)?.actuals.length)}
@@ -205,7 +206,7 @@ function PlanDialog({ event, editing, remaining, lockCategory, close, save }: {
     } catch (failure) { setError((failure as Error).message) }
   }
 
-  return <StatementDialog title={editing ? 'Edit allotted item' : 'Add allotted item'} close={close}>{(dismiss) =>
+  return <Dialog title={editing ? 'Edit allotted item' : 'Add allotted item'} close={close}>{(dismiss) =>
     <form className="demo-form" onSubmit={(e) => submit(e, dismiss)} onChange={(e) => {
       try {
         const { quantity, price } = total(new FormData(e.currentTarget))
@@ -228,5 +229,5 @@ function PlanDialog({ event, editing, remaining, lockCategory, close, save }: {
       <div className="demo-actions demo-span"><button className="demo-primary">{editing ? 'Save changes' : 'Add item'}</button>
         <button type="button" onClick={dismiss}>Cancel</button></div>
     </form>
-  }</StatementDialog>
+  }</Dialog>
 }

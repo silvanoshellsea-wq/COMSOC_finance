@@ -23,7 +23,7 @@ export function initializeTheme() {
   document.documentElement.dataset.theme = preferredTheme()
 }
 
-export default function ThemePicker() {
+export function ThemePicker() {
   const [theme, setTheme] = useState(() => (document.documentElement.dataset.theme as Theme | undefined) ?? preferredTheme())
 
   function choose(next: Theme) {

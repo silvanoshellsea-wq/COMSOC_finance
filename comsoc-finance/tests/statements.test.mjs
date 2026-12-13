@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { finance, ledger, parseMoney, postEntry, receiptItems, stampCreator, worksheet } from '../src/statementModel.ts'
+import { finance, ledger, parseMoney, postEntry, receiptItems, stampCreator, worksheet } from '../src/lib/statementModel.ts'
 
 function updateStatement(statements, id, update) {
   return statements.map((statement) => statement.id === id ? update(statement) : statement)
