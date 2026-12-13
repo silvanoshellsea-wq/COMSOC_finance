@@ -4,10 +4,11 @@ export type Kind = 'Income' | 'Expense' | 'Payment' | 'Reimbursement' | 'Transfe
 export type Plan = { id: string; category: string; name: string; quantity: number; price: number; cancelled: boolean }
 export type Event = { id: string; name: string; budget: number | null; categories: string[]; plans: Plan[] }
 export type Item = { name: string; quantity: number; price: number; planId?: string; account?: Account }
+export type ReceiptFile = File | { name: string; type: string; url: string }
 export type Entry = {
   id: string; day: string; eventId: string; category: string; items: Item[]; kind: Kind;
   account: Account | 'Personal Funds'; status: Status; person: string; notes: string;
-  receipt?: File; receiptItemIndexes?: number[]; settles?: string; reverses?: string; review?: 'Verified' | 'Flagged'
+  receipt?: ReceiptFile; receiptItemIndexes?: number[]; settles?: string; reverses?: string; review?: 'Verified' | 'Flagged'
   history?: { id: string; at: string; detail: string }[]
 }
 export type Statement = {

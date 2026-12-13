@@ -2,7 +2,7 @@ import { field, HttpError, json, readBody } from './http.js'
 
 export type User = { id: string; username: string; display_name: string; role: 'treasurer' | 'auditor' }
 type Credential = User & { password_hash: string; salt: string }
-export type RuntimeEnv = Omit<Env, 'RECEIPTS'> & { SETUP_KEY?: string; RECEIPTS?: R2Bucket }
+export type RuntimeEnv = Omit<Env, 'RECEIPTS'> & { SETUP_KEY?: string; AUTH_PEPPER?: string; RECEIPTS?: R2Bucket; D1_RECEIPTS?: string }
 
 const encoder = new TextEncoder()
 const sessionAge = 8 * 60 * 60
@@ -22,7 +22,12 @@ function equal(left: string, right: string) {
   return diff === 0
 }
 
-async function passwordHash(password: string, salt: string) {
+async function passwordHash(password: string, salt: string, pepper?: string) {
+  if (pepper) {
+    if (!/^[a-f0-9]{64}$/.test(password)) throw new HttpError(400, 'Refresh the page and enter a valid password.')
+    const key = await crypto.subtle.importKey('raw', encoder.encode(pepper), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+    return 'v2:' + hex(await crypto.subtle.sign('HMAC', key, encoder.encode(salt + ':' + password)))
+  }
   const key = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits'])
   const bits = await crypto.subtle.deriveBits({
     name: 'PBKDF2', hash: 'SHA-256', salt: encoder.encode(salt), iterations: 600_000,
@@ -49,12 +54,12 @@ export async function currentUser(request: Request, db: D1Database) {
   `).bind(await hash(token), Date.now()).first<User>()
 }
 
-async function credentials(password: unknown) {
+async function credentials(password: unknown, pepper?: string) {
   if (typeof password !== 'string' || password.length < 12 || password.length > 128 || !password.trim()) {
     throw new HttpError(400, 'Use a password of 12 to 128 characters.')
   }
   const salt = hex(crypto.getRandomValues(new Uint8Array(16)))
-  return { salt, passwordHash: await passwordHash(password, salt) }
+  return { salt, passwordHash: await passwordHash(password, salt, pepper) }
 }
 
 export async function authRoute(request: Request, env: RuntimeEnv, path: string, user: User | null) {
@@ -62,7 +67,10 @@ export async function authRoute(request: Request, env: RuntimeEnv, path: string,
 
   if (request.method === 'GET' && path === '/api/session') {
     const setupRequired = !await db.prepare('SELECT 1 FROM users LIMIT 1').first()
-    return json({ user, setupRequired, receiptUploads: Boolean(env.RECEIPTS) })
+    const browserPasswordDerivation = env.AUTH_PEPPER ? await hash('comsoc-public-password-salt:' + env.AUTH_PEPPER) : null
+    const databaseReceipts = env.D1_RECEIPTS === 'enabled'
+    return json({ user, setupRequired, receiptUploads: Boolean(env.RECEIPTS) || databaseReceipts,
+      databaseReceipts, browserPasswordDerivation })
   }
 
   if (request.method === 'POST' && path === '/api/setup') {
@@ -71,8 +79,8 @@ export async function authRoute(request: Request, env: RuntimeEnv, path: string,
     const body = await readBody(request)
     const provided = field(body.key, 'setup key', 256)
     if (!equal(await hash(provided), await hash(env.SETUP_KEY))) throw new HttpError(403, 'Invalid setup key.')
-    const treasurer = await credentials(body.treasurerPassword)
-    const auditor = await credentials(body.auditorPassword)
+    const treasurer = await credentials(body.treasurerPassword, env.AUTH_PEPPER)
+    const auditor = await credentials(body.auditorPassword, env.AUTH_PEPPER)
     const insert = db.prepare('INSERT INTO users VALUES (?, ?, ?, ?, ?, ?)')
     try {
       await db.batch([
@@ -100,7 +108,7 @@ export async function authRoute(request: Request, env: RuntimeEnv, path: string,
         started_at = CASE WHEN started_at < ? THEN excluded.started_at ELSE started_at END
       RETURNING attempts`).bind(record?.username ?? '_unknown', now, expired, expired).first<{ attempts: number }>()
     if (attempt && attempt.attempts > 10) throw new HttpError(429, 'Too many sign-in attempts. Try again in 15 minutes.')
-    const computed = await passwordHash(password, record?.salt ?? '00000000000000000000000000000000')
+    const computed = await passwordHash(password, record?.salt ?? '00000000000000000000000000000000', env.AUTH_PEPPER)
     if (!record || !equal(computed, record.password_hash)) throw new HttpError(401, 'Invalid username or password.')
     const token = hex(crypto.getRandomValues(new Uint8Array(32)))
     await db.batch([
@@ -129,10 +137,10 @@ export async function authRoute(request: Request, env: RuntimeEnv, path: string,
     const previous = body.currentPassword
     const record = await db.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first<Credential>()
     if (!record || typeof previous !== 'string' || previous.length > 128 ||
-        !equal(await passwordHash(previous, record.salt), record.password_hash)) {
+        !equal(await passwordHash(previous, record.salt, env.AUTH_PEPPER), record.password_hash)) {
       throw new HttpError(400, 'The current password is incorrect.')
     }
-    const next = await credentials(body.newPassword)
+    const next = await credentials(body.newPassword, env.AUTH_PEPPER)
     const update = await db.batch([
       db.prepare('UPDATE users SET salt = ?, password_hash = ? WHERE id = ? AND password_hash = ?')
         .bind(next.salt, next.passwordHash, user.id, record.password_hash),

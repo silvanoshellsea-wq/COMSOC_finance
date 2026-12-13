@@ -5,6 +5,7 @@ import { HttpError, json } from './http.js'
 import { receiptRoute } from './receipts.js'
 import { workflowRoute } from './workflows.js'
 import { statementRoute } from './statements.js'
+import { receiptMetrics } from './receiptMetrics.js'
 
 export default {
   async fetch(request, env) {
@@ -18,6 +19,9 @@ export default {
       const auth = await authRoute(request, env, url.pathname, user)
       if (auth) return auth
       if (!user) throw new HttpError(401, 'Sign in to continue.')
+      if (request.method === 'GET' && url.pathname === '/api/receipt-metrics') {
+        return await receiptMetrics(env.DB, env.D1_RECEIPTS === 'enabled')
+      }
 
       return await receiptRoute(request, env, url.pathname, user) ??
         await statementRoute(request, env, url.pathname, user) ??

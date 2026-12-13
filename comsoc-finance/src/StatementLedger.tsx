@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { money } from './api'
+import { api, money } from './api'
+import { matchesLedgerEntry } from './ledgerSearch'
 import { downloadCsv } from './csv'
 import StatementDialog from './StatementDialog'
+import { prepareReceipt, receiptTypes } from './receiptImage'
 import { accounts, amount, finance, kinds, ledger, linkedReceiptItems, movements, parseMoney, postEntry } from './statementModel'
-import type { Account, Entry, Kind, Statement, Status } from './statementModel'
+import type { Account, Entry, Kind, ReceiptFile, Statement, Status } from './statementModel'
 
 export type Change = (update: (statement: Statement) => Statement) => void
 const blank = () => ({ id: crypto.randomUUID(), name: '', quantity: '1', price: '', planId: '', account: '' as Account | '' })
@@ -23,15 +25,39 @@ export function Sheet({ title, columns, rows }: { title: string; columns: string
   </div>
 }
 
-export function ReceiptPreview({ file }: { file: File }) {
+export function ReceiptPreview({ file }: { file: ReceiptFile }) {
   const [url, setUrl] = useState('')
+  const [error, setError] = useState(false)
   useEffect(() => {
-    const objectUrl = URL.createObjectURL(file)
-    setUrl(objectUrl)
-    return () => URL.revokeObjectURL(objectUrl)
+    const controller = new AbortController()
+    let objectUrl: string | undefined
+    setUrl('')
+    setError(false)
+    async function load() {
+      try {
+        let blob: Blob
+        if (file instanceof File) blob = file
+        else {
+          const response = await fetch(file.url, { signal: controller.signal })
+          if (!response.ok) throw new Error('Receipt unavailable.')
+          blob = await response.blob()
+        }
+        if (controller.signal.aborted) return
+        objectUrl = URL.createObjectURL(blob)
+        setUrl(objectUrl)
+      } catch {
+        if (!controller.signal.aborted) setError(true)
+      }
+    }
+    void load()
+    return () => {
+      controller.abort()
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
   }, [file])
   return <div className="demo-receipt">
     <div>{file.name}</div>
+    {error && <p className="demo-error" role="alert">The receipt could not be loaded.</p>}
     {url && (file.type === 'application/pdf'
       ? <iframe title={file.name} src={url} />
       : <img src={url} alt={'Receipt preview: ' + file.name} />)}
@@ -45,19 +71,19 @@ export function ReceiptItems({ entry }: { entry: Entry }) {
     }))} />
 }
 
-const fileTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf']
-const fileAccept = fileTypes.join(',')
+const fileAccept = receiptTypes.join(',')
 
-function AttachReceipt({ entry, change }: { entry: Entry; change: Change }) {
+function AttachReceipt({ entry, change, receiptLimit }: { entry: Entry; change: Change; receiptLimit: number }) {
   const [error, setError] = useState('')
+  const [file, setFile] = useState<File>()
+  const [busy, setBusy] = useState(false)
 
   function attach(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
-    const file = form.get('receipt')
     const indexes = form.getAll('item').map(Number)
-    if (!(file instanceof File) || !file.size || file.size > 5 * 1024 * 1024 || !fileTypes.includes(file.type)) {
-      setError('Choose a supported image or PDF under 5 MB.')
+    if (!file || busy) {
+      setError('Choose a receipt file.')
       return
     }
     if (!indexes.length) {
@@ -72,7 +98,17 @@ function AttachReceipt({ entry, change }: { entry: Entry; change: Change }) {
   }
 
   return <form className="demo-item grid gap-3" onSubmit={attach}>
-    <label>Receipt photo or PDF<input name="receipt" type="file" accept={fileAccept} required /></label>
+    <label>Receipt photo or PDF<input type="file" accept={fileAccept} disabled={busy} required onChange={async (event) => {
+      const selected = event.currentTarget.files?.[0]
+      setFile(undefined)
+      setError('')
+      if (!selected) return
+      setBusy(true)
+      try { setFile(await prepareReceipt(selected, receiptLimit)) }
+      catch (failure) { setError((failure as Error).message) }
+      finally { setBusy(false) }
+    }} /></label>
+    {file && <ReceiptPreview file={file} />}
     <fieldset className="demo-receipt-items">
       <legend>Items covered by this receipt</legend>
       {entry.items.map((item, index) => <label key={index}>
@@ -80,12 +116,12 @@ function AttachReceipt({ entry, change }: { entry: Entry; change: Change }) {
       </label>)}
     </fieldset>
     {error && <p className="demo-error" role="alert">{error}</p>}
-    <button className="demo-primary" type="submit">Attach receipt</button>
+    <button className="demo-primary" type="submit" disabled={busy || !file}>{busy ? 'Preparing photo…' : 'Attach receipt'}</button>
   </form>
 }
 
-function EntryForm({ statement, change, close, receiptUploads }: {
-  statement: Statement; change: Change; close: () => void; receiptUploads: boolean
+function EntryForm({ statement, change, close, receiptUploads, receiptLimit }: {
+  statement: Statement; change: Change; close: () => void; receiptUploads: boolean; receiptLimit: number
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -103,6 +139,7 @@ function EntryForm({ statement, change, close, receiptUploads }: {
   const [kind, setKind] = useState<Kind>('Expense')
   const [status, setStatus] = useState<Status>('Paid')
   const [receipt, setReceipt] = useState<File>()
+  const [preparingReceipt, setPreparingReceipt] = useState(false)
   const [excludedItems, setExcludedItems] = useState<string[]>([])
   const [error, setError] = useState('')
   const splitAccounts = kind === 'Expense' && status === 'Paid'
@@ -113,6 +150,7 @@ function EntryForm({ statement, change, close, receiptUploads }: {
 
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
+    if (preparingReceipt) return
     const data = new FormData(e.currentTarget)
     try {
       const entry: Entry = {
@@ -183,13 +221,17 @@ function EntryForm({ statement, change, close, receiptUploads }: {
       })}
       {items.length < 25 && <button type="button" onClick={() => setItems([...items, blank()])}>Add item</button>}
     </fieldset>
-    {receiptUploads && <label className="demo-span">Receipt photo or PDF<input type="file" accept={fileAccept} onChange={(e) => {
-      const file = e.target.files?.[0]
-      if (file && (!fileTypes.includes(file.type) || file.size > 5 * 1024 * 1024)) {
-        e.target.value = ''
-        setReceipt(undefined)
-        setError('Choose a supported image or PDF under 5 MB.')
-      } else { setReceipt(file); setExcludedItems([]); setError('') }
+    {receiptUploads && <label className="demo-span">Receipt photo or PDF<input type="file" accept={fileAccept} disabled={preparingReceipt} onChange={async (e) => {
+      const input = e.currentTarget
+      const file = input.files?.[0]
+      setReceipt(undefined)
+      setExcludedItems([])
+      setError('')
+      if (!file) return
+      setPreparingReceipt(true)
+      try { setReceipt(await prepareReceipt(file, receiptLimit)) }
+      catch (failure) { input.value = ''; setError((failure as Error).message) }
+      finally { setPreparingReceipt(false) }
     }} /></label>}
     {receipt && <div className="demo-span grid gap-3">
       <ReceiptPreview file={receipt} />
@@ -206,18 +248,22 @@ function EntryForm({ statement, change, close, receiptUploads }: {
     </div>}
     <output className="demo-span">Transaction total <strong>{money(total)}</strong></output>
     {error && <p className="demo-error demo-span" role="alert">{error}</p>}
-    <div className="demo-actions demo-span"><button className="demo-primary">Save transaction</button><button type="button" onClick={dismiss}>Cancel</button></div>
+    <div className="demo-actions demo-span"><button className="demo-primary" disabled={preparingReceipt}>
+      {preparingReceipt ? 'Preparing photo…' : 'Save transaction'}</button><button type="button" onClick={dismiss}>Cancel</button></div>
     </form>
   </dialog>
 }
 
-export default function StatementLedger({ statement, change, edit, auditor, receiptUploads, initial, eventFilter = '' }: {
-  statement: Statement; change: Change; edit: boolean; auditor: boolean; receiptUploads: boolean; initial?: string; eventFilter?: string
+export default function StatementLedger({ statement, change, edit, auditor, receiptUploads, receiptLimit, saving, initial, eventFilter = '' }: {
+  statement: Statement; change: Change; edit: boolean; auditor: boolean; receiptUploads: boolean; receiptLimit: number
+  saving: boolean; initial?: string; eventFilter?: string
 }) {
   const [search, setSearch] = useState('')
+  const [searchResponse, setSearchResponse] = useState<{ query: string; statement: Statement; ids?: Set<string> }>()
   const [type, setType] = useState('')
   const [eventId, setEventId] = useState(eventFilter)
   const [accountFilter, setAccountFilter] = useState('')
+  const [filtersOpen, setFiltersOpen] = useState(false)
   const [statusFilter, setStatusFilter] = useState('')
   const [newest, setNewest] = useState(false)
   const [full, setFull] = useState(false)
@@ -225,6 +271,26 @@ export default function StatementLedger({ statement, change, edit, auditor, rece
   const [selected, setSelected] = useState(initial ?? '')
   const [error, setError] = useState('')
   const totals = finance(statement)
+  const query = search.trim().toLowerCase()
+  const result = !saving && searchResponse?.query === query && searchResponse.statement === statement ? searchResponse : undefined
+
+  useEffect(() => {
+    if (!query || saving) return
+    const controller = new AbortController()
+    const timer = window.setTimeout(async () => {
+      try {
+        const { ids } = await api<{ ids: string[] }>('statements/' + statement.id + '/search?q=' + encodeURIComponent(query), undefined, controller.signal)
+        if (!controller.signal.aborted) setSearchResponse({ query, statement, ids: new Set(ids) })
+      } catch {
+        if (!controller.signal.aborted) setSearchResponse({ query, statement })
+      }
+    }, 300)
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [query, statement, saving])
+  const activeFilters = [type, eventId, accountFilter, statusFilter, newest].filter(Boolean).length
   const details = statement.entries.find((entry) => entry.id === selected)
   const reversed = new Set(statement.entries.flatMap((row) => row.reverses ? [row.reverses] : []))
   const settled = new Set(statement.entries.flatMap((row) => row.settles && !reversed.has(row.id) ? [row.settles] : []))
@@ -239,8 +305,8 @@ export default function StatementLedger({ statement, change, edit, auditor, rece
     const event = statement.events.find((row) => row.id === entry.eventId)?.name
     return (!type || entry.kind === type) && (!eventId || entry.eventId === eventId) &&
       (!accountFilter || paymentAccounts(entry).some((account) => account === accountFilter)) &&
-      (!statusFilter || displayStatus(entry) === statusFilter) && [entry.id, entry.person, entry.category, event, ...entry.items.map((item) => item.name)]
-        .join(' ').toLowerCase().includes(search.trim().toLowerCase())
+      (!statusFilter || displayStatus(entry) === statusFilter) &&
+      (!query || (result?.ids ? result.ids.has(entry.id) : matchesLedgerEntry(entry, event, query)))
   })
   if (newest) visible.reverse()
 
@@ -291,9 +357,14 @@ export default function StatementLedger({ statement, change, edit, auditor, rece
       <div><dt>Paid expenses</dt><dd>{money(totals.spent)}</dd></div>
     </dl>
     <div className="demo-panel demo-ledger-controls">
-      {adding && <EntryForm statement={statement} change={change} receiptUploads={receiptUploads} close={() => setAdding(false)} />}
+      {adding && <EntryForm statement={statement} change={change} receiptUploads={receiptUploads} receiptLimit={receiptLimit} close={() => setAdding(false)} />}
       <div className="demo-ledger-filters" role="group" aria-label="Ledger filters">
-        <input type="search" aria-label="Search ledger" placeholder="Search ledger" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <input type="search" aria-label="Search ledger" placeholder="Search ledger" maxLength={120} value={search} onChange={(e) => setSearch(e.target.value)} />
+        <button type="button" className="demo-mobile-filter-toggle" aria-expanded={filtersOpen} aria-controls="ledger-filter-options"
+          onClick={() => setFiltersOpen(!filtersOpen)}>
+          Filters{activeFilters > 0 && ' (' + activeFilters + ')'}
+        </button>
+        <div id="ledger-filter-options" className={'demo-ledger-filter-options' + (filtersOpen ? ' is-open' : '')}>
         <label className="demo-ledger-select"><select aria-label="Transaction type" value={type} onChange={(e) => setType(e.target.value)}><option value="">Type</option>
           {[...kinds, 'Payment'].map((kind) => <option key={kind}>{kind}</option>)}</select></label>
         <label className="demo-ledger-select"><select aria-label="Events" value={eventId} onChange={(e) => setEventId(e.target.value)}><option value="">Events</option>
@@ -305,6 +376,7 @@ export default function StatementLedger({ statement, change, edit, auditor, rece
         <label className="demo-ledger-select"><select aria-label="Sort by date" value={newest ? 'newest' : 'oldest'} onChange={(e) => setNewest(e.target.value === 'newest')}>
           <option value="oldest">Date ↑</option><option value="newest">Date ↓</option>
         </select></label>
+        </div>
       </div>
       <div className="demo-actions demo-ledger-tools" role="group" aria-label="Ledger actions">
         <button type="button" className="demo-csv-button" title="Download filtered Ledger as CSV" aria-label="Download Ledger CSV" onClick={exportLedger}>
@@ -318,8 +390,9 @@ export default function StatementLedger({ statement, change, edit, auditor, rece
         </button>
       </div>
     </div>
+    {query && result && !result.ids && <p role="status" className="demo-notice">Showing matches from the records already loaded.</p>}
     {!full && <ul className="demo-mobile-ledger" aria-label="Ledger transactions">
-      {visible.map(({ entry, balances }) => (
+      {visible.map(({ entry }) => (
         <li key={entry.id}>
           <button type="button" className="demo-mobile-transaction" aria-haspopup="dialog"
             onClick={() => { setSelected(entry.id); setAdding(false); setError('') }}>
@@ -331,7 +404,7 @@ export default function StatementLedger({ statement, change, edit, auditor, rece
               <strong>{money(amount(entry))}</strong><span>{displayStatus(entry)}</span>
             </span>
             <span className="demo-mobile-transaction-balances">
-              {paymentAccounts(entry).join(' / ')} · Cash {money(balances.Cash)} · GCash {money(balances.GCash)}
+              {paymentAccounts(entry).join(' / ')}
             </span>
           </button>
         </li>
@@ -361,7 +434,7 @@ export default function StatementLedger({ statement, change, edit, auditor, rece
         <h3 className="font-semibold">Items linked to receipt</h3>
         <ReceiptItems entry={details} />
       </div>}
-      {receiptUploads && !details.receipt && (edit || auditor) && <AttachReceipt entry={details} change={change} />}
+      {receiptUploads && !details.receipt && (edit || auditor) && <AttachReceipt entry={details} change={change} receiptLimit={receiptLimit} />}
       {Boolean(details.history?.length) && <div><h3>Activity history</h3><ul>{details.history?.map((event) =>
         <li key={event.id}>{new Date(event.at).toLocaleString()} · {event.detail}</li>)}</ul></div>}
       {edit && <form className="demo-form" onSubmit={(e) => {

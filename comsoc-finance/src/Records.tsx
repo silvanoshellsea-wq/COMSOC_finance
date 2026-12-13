@@ -13,7 +13,7 @@ export type Column = { key: string; label: string; money?: boolean; options?: Op
 
 export function RecordForm({ title, fields, resource, onSaved, label = 'Save', upload = false, children, prepare, onChange }: {
   title: string; fields: Field[]; resource: string; onSaved: () => void; label?: string; upload?: boolean
-  children?: ReactNode; prepare?: (data: FormData) => Record<string, unknown>
+  children?: ReactNode; prepare?: (data: FormData) => Record<string, unknown> | Promise<Record<string, unknown>>
   onChange?: (data: FormData) => void
 }) {
   const [pending, setPending] = useState(false)
@@ -27,7 +27,7 @@ export function RecordForm({ title, fields, resource, onSaved, label = 'Save', u
     setPending(true)
     setMessage('')
     try {
-      await api(resource, upload ? data : prepare ? prepare(data) : Object.fromEntries(data.entries()))
+      await api(resource, upload ? data : prepare ? await prepare(data) : Object.fromEntries(data.entries()))
       form.reset()
       setFailed(false)
       setMessage('Saved.')

@@ -1,15 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from './api'
-import { demoStatements } from './statementModel'
 import type { Entry, Statement } from './statementModel'
 
 type StoredStatement = Omit<Statement, 'entries'> & {
   entries: (Omit<Entry, 'receipt'> & { receipt?: { name: string; type: string } })[]
 }
 
-export function useStatements(demo: boolean) {
-  const [statements, setStatements] = useState<Statement[]>(demo ? demoStatements : [])
-  const [loading, setLoading] = useState(!demo)
+export function useStatements() {
+  const [statements, setStatements] = useState<Statement[]>([])
+  const [loading, setLoading] = useState(true)
   const [pending, setPending] = useState(0)
   const [error, setError] = useState('')
   const current = useRef(statements)
@@ -22,17 +21,13 @@ export function useStatements(demo: boolean) {
     setLoading(true)
     try {
       const rows = await api<{ revision: number; statement: StoredStatement }[]>('statements')
-      const results = await Promise.all(rows.map(async ({ statement }) => ({
+      const results = rows.map(({ statement }) => ({
         ...statement,
-        entries: await Promise.all(statement.entries.map(async ({ receipt, ...entry }) => {
+        entries: statement.entries.map(({ receipt, ...entry }) => {
           if (!receipt) return entry
-          const response = await fetch('/api/statements/' + statement.id + '/' + entry.id, { signal })
-          if (!response.ok) throw new Error('A saved receipt could not be loaded.')
-          const file = new File([await response.blob()], receipt.name, { type: receipt.type })
-          uploaded.current.add(file)
-          return { ...entry, receipt: file }
-        })),
-      })))
+          return { ...entry, receipt: { ...receipt, url: '/api/statements/' + statement.id + '/' + entry.id } }
+        }),
+      }))
       if (signal?.aborted) return
       versions.current = new Map(rows.map(({ revision, statement }) => [statement.id, revision]))
       current.current = results
@@ -47,11 +42,10 @@ export function useStatements(demo: boolean) {
   }
 
   useEffect(() => {
-    if (demo) return
     const controller = new AbortController()
     void reload(controller.signal)
     return () => controller.abort()
-  }, [demo])
+  }, [])
 
   function change(id: string, update: (statement: Statement | undefined) => Statement | undefined) {
     if (loading || failed.current) return
@@ -62,7 +56,6 @@ export function useStatements(demo: boolean) {
       : next ? [...current.current, next] : current.current
     current.current = rows
     setStatements(rows)
-    if (demo) return
 
     setPending((count) => count + 1)
     queue.current = queue.current.then(async () => {
@@ -74,7 +67,7 @@ export function useStatements(demo: boolean) {
         form.set('statement', JSON.stringify({
           ...next,
           entries: next.entries.map(({ receipt, ...entry }) => {
-            if (receipt && !uploaded.current.has(receipt)) {
+            if (receipt instanceof File && !uploaded.current.has(receipt)) {
               form.set('receipt:' + entry.id, receipt)
               files.push(receipt)
             }

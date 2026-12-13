@@ -22,7 +22,7 @@ The dev server uses local storage. When working with actual records, keep the se
 
 After signing in, choose a saved workspace or use the plus button to create one. Each workspace saves its own Ledger, allocations, opening balances, and reconciliation data in D1. Receipt files are stored in private local R2. Wait for the saving indicator to clear before closing the app. If another tab changed the same statement, reload the saved version before entering further changes.
 
-**Open practice workspaces** opens the session-only examples. **Existing local records** opens the earlier finance screens and their separate records.
+The workspace chooser lists saved statements. Reports visualize cash flow and event budgets, and offer a consolidated CSV export.
 
 ## Workflows
 

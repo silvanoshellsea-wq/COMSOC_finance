@@ -1,9 +1,49 @@
 import assert from 'node:assert/strict'
-import { randomBytes } from 'node:crypto'
+import { pbkdf2Sync, randomBytes } from 'node:crypto'
 import { readFile, readdir } from 'node:fs/promises'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { convertV4MiniflareOptions, Miniflare } from 'miniflare'
+
+test('hosted setup, login, and password changes use browser-derived credentials', async () => {
+  const setupKey = randomBytes(32).toString('hex')
+  const worker = new Miniflare(convertV4MiniflareOptions({
+    modules: true,
+    scriptPath: fileURLToPath(new URL('../dist/comsoc_finance/index.js', import.meta.url)),
+    compatibilityDate: '2026-11-17',
+    d1Databases: ['DB'],
+    bindings: { SETUP_KEY: setupKey, AUTH_PEPPER: randomBytes(32).toString('hex') },
+  }))
+  try {
+    const db = await worker.getD1Database('DB')
+    const migrations = await Promise.all(['0002_finance.sql', '0003_workflows.sql'].map((name) =>
+      readFile(new URL('../migrations/' + name, import.meta.url), 'utf8')))
+    const tables = migrations.join('\n').match(/CREATE TABLE (?:users|sessions|auth_attempts) \([\s\S]*?\) STRICT;/g)
+    assert.equal(tables?.length, 3)
+    await db.batch(tables.map((sql) => db.prepare(sql)))
+    const origin = 'https://workspace.test'
+    const get = (path) => worker.dispatchFetch(origin + '/api/' + path)
+    const post = (path, data, cookie = '') => worker.dispatchFetch(origin + '/api/' + path, {
+      method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json', Cookie: cookie }, body: JSON.stringify(data),
+    })
+    const { browserPasswordDerivation: salt, setupRequired } = await (await get('session')).json()
+    assert.equal(setupRequired, true)
+    assert.match(salt, /^[a-f0-9]{64}$/)
+    const derive = (password, username) => pbkdf2Sync(password, 'comsoc-finance:v2:' + salt + ':' + username, 600000, 32, 'sha256').toString('hex')
+    const first = derive(randomBytes(24).toString('hex'), 'treasurer')
+    const second = derive(randomBytes(24).toString('hex'), 'auditor')
+    assert.equal((await post('setup', { key: setupKey, treasurerPassword: first, auditorPassword: second })).status, 201)
+    const login = await post('login', { username: 'treasurer', password: first })
+    assert.equal(login.status, 200)
+    const sessionCookie = login.headers.get('Set-Cookie').split(';')[0]
+    const next = derive(randomBytes(24).toString('hex'), 'treasurer')
+    assert.equal((await post('password', { currentPassword: first, newPassword: next }, sessionCookie)).status, 200)
+    assert.equal((await post('login', { username: 'treasurer', password: first })).status, 401)
+    assert.equal((await post('login', { username: 'treasurer', password: next })).status, 200)
+  } finally {
+    await worker.dispose()
+  }
+})
 
 test('roles, ledger, budgets, settlements, receipts and reconciliations share the same records', async () => {
   const key = randomBytes(32).toString('hex')
@@ -14,7 +54,7 @@ test('roles, ledger, budgets, settlements, receipts and reconciliations share th
     compatibilityDate: '2026-11-17',
     d1Databases: ['DB'],
     r2Buckets: ['RECEIPTS'],
-    bindings: { SETUP_KEY: key },
+    bindings: { SETUP_KEY: key, D1_RECEIPTS: 'enabled' },
   }))
   try {
     const db = await worker.getD1Database('DB')
@@ -190,13 +230,24 @@ test('roles, ledger, budgets, settlements, receipts and reconciliations share th
     assert.equal(saved.entries[0].review, 'Verified')
     assert.deepEqual(saved.entries[0].receiptItemIndexes, [0])
     assert.equal(saved.entries[0].receipt.name, 'paper.pdf')
+    assert.deepEqual(await read('receipt-metrics', freshSession), {
+      enabled: true, bytesUsed: Buffer.byteLength('%PDF-1.4\n'), fileCount: 1,
+      storageLimit: 200_000_000, fileLimit: 1_000_000,
+    })
     const savedReceipt = 'statements/' + workspaceId + '/' + workspaceEntryId
+    const search = 'statements/' + workspaceId + '/search?q='
+    await call(search + 'paper', { status: 401 })
+    assert.deepEqual(await read(search + 'PaPeR', freshSession), { ids: [workspaceEntryId] })
+    assert.deepEqual(await read(search + 'missing-item', freshSession), { ids: [] })
     await call(savedReceipt, { status: 401 })
     assert.equal(await (await call(savedReceipt, { cookie: freshSession })).text(), '%PDF-1.4\n')
     await saveWorkspace(workspace, 1, treasurer, false, 409)
     await saveWorkspace({ ...reviewed, name: 'Unauthorized name' }, 2, auditor, false, 403)
     await saveWorkspace({ ...reviewed, entries: [{ ...reviewed.entries[0], items: [{ name: 'Changed', quantity: 1, price: 100 }] }] },
       2, treasurer, false, 403)
+    await db.prepare('UPDATE statement_receipt_usage SET bytes_used = ? WHERE id = 1').bind(200_000_000).run()
+    await saveWorkspace({ ...workspace, id: crypto.randomUUID() }, 0, treasurer, true, 409)
+    assert.equal((await read('statements', treasurer)).length, 1)
     const deleteForm = new FormData()
     deleteForm.set('revision', '2')
     deleteForm.set('delete', 'yes')

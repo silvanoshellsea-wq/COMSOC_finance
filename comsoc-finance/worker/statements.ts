@@ -1,5 +1,7 @@
 import type { RuntimeEnv, User } from './auth.js'
 import { HttpError, json } from './http.js'
+import { receiptFileLimit } from './receiptMetrics.js'
+import { matchesLedgerEntry } from '../src/ledgerSearch.js'
 import type { Entry, Statement } from '../src/statementModel.js'
 
 type Receipt = { key: string; name: string; type: string }
@@ -128,14 +130,25 @@ export async function statementRoute(request: Request, env: RuntimeEnv, path: st
     }))
   }
   const [, , , id, entryId] = path.split('/')
-  if (!isId(id) || (entryId && !isId(entryId))) return null
+  if (!isId(id) || (entryId && entryId !== 'search' && !isId(entryId))) return null
   const row = await env.DB.prepare('SELECT revision, data, deleted FROM financial_statements WHERE id = ?').bind(id).first<RecordRow>()
   const previous = row && !row.deleted ? JSON.parse(row.data) as StoredStatement : undefined
+  if (entryId === 'search' && request.method === 'GET') {
+    if (!previous) throw new HttpError(404, 'Statement not found.')
+    const query = new URL(request.url).searchParams.get('q')?.trim().toLowerCase() ?? ''
+    if (query.length > 120) throw new HttpError(400, 'Search text is too long.')
+    const names = new Map(previous.events.map((event) => [event.id, event.name]))
+    return json({ ids: previous.entries.filter((entry) => matchesLedgerEntry(entry, names.get(entry.eventId), query)).map(({ id }) => id) })
+  }
   if (entryId && request.method === 'GET') {
     const receipt = previous?.entries.find((entry) => entry.id === entryId)?.receipt
-    const file = receipt && await env.RECEIPTS?.get(receipt.key)
-    if (!file || !receipt) throw new HttpError(404, 'Receipt not found.')
-    return new Response(file.body, { headers: {
+    if (!receipt) throw new HttpError(404, 'Receipt not found.')
+    const databaseFile = receipt.key.startsWith('d1:') ? await env.DB.prepare(
+      'SELECT contents FROM statement_receipt_files WHERE object_key = ? AND statement_id = ?',
+    ).bind(receipt.key, id).first<{ contents: number[] }>() : null
+    const content = databaseFile ? Uint8Array.from(databaseFile.contents) : (await env.RECEIPTS?.get(receipt.key))?.body
+    if (!content) throw new HttpError(404, 'Receipt not found.')
+    return new Response(content, { headers: {
       'Content-Type': receipt.type, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
       'Content-Security-Policy': "default-src 'none'; sandbox",
       'Content-Disposition': 'attachment',
@@ -166,6 +179,8 @@ export async function statementRoute(request: Request, env: RuntimeEnv, path: st
   }
   const previousEntries = new Map(previous?.entries.map((entry) => [entry.id, entry]))
   const uploads: { key: string; buffer: ArrayBuffer }[] = []
+  const inDatabase = env.D1_RECEIPTS === 'enabled'
+  const fileLimit = inDatabase ? receiptFileLimit : 5 * 1024 * 1024
   for (const entry of data.entries) {
     const file = form.get('receipt:' + entry.id)
     const existing = previousEntries.get(entry.id)?.receipt
@@ -173,11 +188,13 @@ export async function statementRoute(request: Request, env: RuntimeEnv, path: st
       entry.receipt = existing
       entry.receiptItemIndexes = previousEntries.get(entry.id)?.receiptItemIndexes
     } else if (file instanceof File) {
-      if (!env.RECEIPTS) throw new HttpError(403, 'Receipt uploads are disabled for this installation.')
-      if (!file.size || file.size > 5 * 1024 * 1024 || !text(file.name, 255)) throw new HttpError(400, 'Choose a receipt under 5 MB.')
+      if (!inDatabase && !env.RECEIPTS) throw new HttpError(403, 'Receipt uploads are disabled for this installation.')
+      if (!file.size || file.size > fileLimit || !text(file.name, 255)) {
+        throw new HttpError(400, inDatabase ? 'Choose a receipt of 1 MB or less.' : 'Choose a receipt under 5 MB.')
+      }
       const buffer = await file.arrayBuffer()
       if (!supported(file, new Uint8Array(buffer))) throw new HttpError(415, 'Choose a supported image or PDF.')
-      const key = 'statements/' + id + '/' + crypto.randomUUID()
+      const key = (inDatabase ? 'd1:' : 'statements/' + id + '/') + crypto.randomUUID()
       entry.receipt = { key, name: file.name, type: file.type }
       uploads.push({ key, buffer })
     } else {
@@ -185,13 +202,29 @@ export async function statementRoute(request: Request, env: RuntimeEnv, path: st
       delete entry.receiptItemIndexes
     }
   }
+  const update = row
+    ? env.DB.prepare(`UPDATE financial_statements SET data = ?, revision = revision + 1, updated_by = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ? AND revision = ? AND deleted = 0`).bind(JSON.stringify(data), user.id, id, revision)
+    : env.DB.prepare('INSERT INTO financial_statements (id, revision, data, updated_by) VALUES (?, 1, ?, ?) ON CONFLICT(id) DO NOTHING')
+      .bind(id, JSON.stringify(data), user.id)
+
+  if (inDatabase) {
+    // D1 batches roll back the statement update if the file or quota check fails.
+    try {
+      const results = await env.DB.batch([update, ...uploads.map(({ key, buffer }) =>
+        env.DB.prepare(`INSERT INTO statement_receipt_files (object_key, statement_id, contents)
+          SELECT ?, ?, ? WHERE changes() > 0`).bind(key, id, buffer),
+      )])
+      if (!results[0].meta.changes) throw new HttpError(409, 'The statement changed in another tab. Reload before saving.')
+      return json({ revision: revision + 1 })
+    } catch (error) {
+      if (/Receipt storage quota reached/.test(String(error))) throw new HttpError(409, 'The receipt storage limit has been reached.')
+      throw error
+    }
+  }
   try {
     for (const { key, buffer } of uploads) await env.RECEIPTS?.put(key, buffer)
-    const updated = await (row
-      ? env.DB.prepare(`UPDATE financial_statements SET data = ?, revision = revision + 1, updated_by = ?, updated_at = CURRENT_TIMESTAMP
-          WHERE id = ? AND revision = ? AND deleted = 0`).bind(JSON.stringify(data), user.id, id, revision)
-      : env.DB.prepare('INSERT INTO financial_statements (id, revision, data, updated_by) VALUES (?, 1, ?, ?) ON CONFLICT(id) DO NOTHING')
-        .bind(id, JSON.stringify(data), user.id)).run()
+    const updated = await update.run()
     if (!updated.meta.changes) throw new HttpError(409, 'The statement changed in another tab. Reload before saving.')
   } catch (error) {
     await Promise.allSettled(uploads.map(({ key }) => env.RECEIPTS?.delete(key)))
