@@ -1,13 +1,39 @@
 import type { Event } from '../lib/statementModel'
+import { ContextMenu } from '../components/ContextMenu'
+import type { MenuAt } from '../components/ContextMenu'
 import { Dialog } from '../components/Dialog'
 import { Sheet } from '../components/Sheet'
 import { money, value } from '../lib/format'
-import { finance, itemAllocation, itemCategory, parseMoney, worksheet } from '../lib/statementModel'
+import { finance, itemAllocation, itemCategory, itemEvent, parseMoney, worksheet } from '../lib/statementModel'
 import type { Change, Plan, Statement } from '../lib/statementModel'
 import { useId, useState } from 'react'
 import type { FormEvent } from 'react'
 
 type Line = ReturnType<typeof worksheet>[number]
+
+// Confirms a delete, or explains why it is blocked. typeName asks the user to type the name first.
+function DeleteDialog({ title, name, what, blocked, typeName = false, close, remove }: {
+  title: string; name: string; what: string; blocked: string; typeName?: boolean; close: () => void; remove: () => void
+}) {
+  const [typed, setTyped] = useState('')
+  return <Dialog title={title} close={close}>{(dismiss) => blocked
+    ? <div className="grid gap-4"><p>{blocked}</p><div className="demo-actions"><button type="button" onClick={dismiss}>Close</button></div></div>
+    : <form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); remove(); dismiss() }}>
+      <p>This permanently deletes <strong>{name}</strong>{what}. It can't be undone.</p>
+      {typeName && <label>Type <strong>{name}</strong> to confirm<input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" /></label>}
+      <div className="demo-actions">
+        <button className="demo-danger" disabled={typeName && typed.trim() !== name.trim()}>Delete</button>
+        <button type="button" onClick={dismiss}>Cancel</button>
+      </div>
+    </form>}</Dialog>
+}
+
+// Transactions keep pointing at their event and allotted item, so those can't be deleted while used.
+const eventUses = (statement: Statement, id: string) => statement.entries.filter((entry) =>
+  entry.eventId === id || entry.items.some((item) => itemEvent(entry, item) === id)).length
+const planUses = (statement: Statement, id: string) => statement.entries.filter((entry) =>
+  entry.items.some((item) => item.planId === id)).length
+const transactions = (count: number) => count + (count === 1 ? ' transaction' : ' transactions')
 
 // On phones the floating + button does the add action instead.
 function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
@@ -20,6 +46,8 @@ export function Allocation({ statement, change, edit, eventId, openEvent, openLe
 }) {
   const [adding, setAdding] = useState(startAdding && edit && !eventId)
   const [error, setError] = useState('')
+  const [menu, setMenu] = useState<{ at: MenuAt; event: Event }>()
+  const [deleting, setDeleting] = useState<Event>()
   const event = statement.events.find((row) => row.id === eventId)
   if (event) return <Worksheet key={event.id} event={event} statement={statement} change={change}
     edit={edit} back={() => openEvent('')} openLedger={(id) => openLedger(event.id, id)} startAdding={startAdding} />
@@ -46,9 +74,18 @@ export function Allocation({ statement, change, edit, eventId, openEvent, openLe
     <Sheet title="Final Allocation" columns={['Event', 'Allocated', 'Spent', 'To Pay', 'Available']} phone={['Event', 'Available']}
       rows={statement.events.map((event) => {
         const totals = finance(statement, event.id)
-        return { id: event.id, open: () => openEvent(event.id), cells: [<button key="event" className="demo-link" onClick={() => openEvent(event.id)}>{event.name}</button>,
+        return { id: event.id, open: () => openEvent(event.id), menu: edit ? (at) => setMenu({ at, event }) : undefined, cells: [<button key="event" className="demo-link" onClick={() => openEvent(event.id)}>{event.name}</button>,
           money(totals.allocated), money(totals.spent), money(totals.payments + totals.reimbursements), money(totals.available)] }
       })} />
+    {menu && <ContextMenu at={menu.at} close={() => setMenu(undefined)} actions={[
+      { label: 'Open', run: () => openEvent(menu.event.id) },
+      { label: 'Delete event', danger: true, run: () => setDeleting(menu.event) },
+    ]} />}
+    {deleting && <DeleteDialog title="Delete event?" name={deleting.name} typeName close={() => setDeleting(undefined)}
+      what={deleting.plans.length ? ' and its ' + deleting.plans.length + ' allotted item' + (deleting.plans.length === 1 ? '' : 's') : ''}
+      blocked={eventUses(statement, deleting.id) ? transactions(eventUses(statement, deleting.id)) + ' are charged to ' + deleting.name +
+        '. Charge their items to another event first (Ledger, open the transaction, Edit transaction, Charged to). Reversed transactions keep their event, so an event with one can\'t be deleted.' : ''}
+      remove={() => change((current) => ({ ...current, events: current.events.filter(({ id }) => id !== deleting.id) }))} />}
     {edit && adding && <Dialog title="Add event" close={() => setAdding(false)}>{(dismiss) =>
       <form className="demo-form" onSubmit={(e) => addEvent(e, dismiss)}>
         <label>Event name<input name="name" required maxLength={120} /></label>
@@ -77,6 +114,9 @@ function Worksheet({ event, statement, change, edit, back, openLedger, startAddi
     ...current, events: current.events.map((candidate) => candidate.id === event.id ? update(candidate) : candidate),
   }))
   const [viewing, setViewing] = useState('')
+  const [menu, setMenu] = useState<{ at: MenuAt; plan: Plan; id: string }>()
+  const [deleting, setDeleting] = useState<Plan>()
+  const [deletingEvent, setDeletingEvent] = useState(false)
   const paid = (entry: Line['actuals'][number]['entry']) => entry.status === 'Paid' || settledIds.has(entry.id)
   const rows = lines.map((line) => {
     const { plan, actuals } = line
@@ -98,6 +138,7 @@ function Worksheet({ event, statement, change, edit, back, openLedger, startAddi
       <h2>{event.name}</h2>
       <div className="demo-actions">
         <button type="button" onClick={() => openLedger()}>View in Ledger</button>
+        {edit && <button type="button" className="demo-link demo-danger" onClick={() => setDeletingEvent(true)}>Delete event</button>}
         {edit && <AddButton label="Add allotted item" onClick={() => setAdding(true)} />}
       </div>
     </div>
@@ -117,13 +158,27 @@ function Worksheet({ event, statement, change, edit, back, openLedger, startAddi
     <Sheet title={event.name + ' allocation breakdown'} columns={['Allotted Item', 'Category', 'Allocated', 'Spent', 'To Pay', 'Available']}
       phone={['Allotted Item', 'Available']} numeric={['Available']}
       rows={rows.map(({ id, plan, actuals, name, allocated, spent, toPay, available }) => {
-        return { id, open: () => setViewing(id), cells: [
+        return { id, open: () => setViewing(id), menu: edit && plan ? (at) => setMenu({ at, plan, id }) : undefined, cells: [
           <button key="name" type="button" className="demo-link" aria-haspopup="dialog" title="Show items bought under this allotted item"
             onClick={() => setViewing(id)}>{name}{plan?.cancelled && <> · Cancelled</>}{!plan && <> · Unplanned</>}</button>,
           plan?.category ?? itemCategory(actuals[0].entry, actuals[0].item),
           money(allocated), money(spent), money(toPay), <span key="available" className={available < 0 ? 'demo-error' : undefined}>{money(available)}</span>,
         ] }
       })} />
+    {menu && <ContextMenu at={menu.at} close={() => setMenu(undefined)} actions={[
+      { label: 'Show items bought', run: () => setViewing(menu.id) },
+      ...(menu.plan.cancelled ? [] : [{ label: 'Edit allotted item', run: () => { setEditing(menu.plan); setAdding(true) } }]),
+      { label: 'Delete allotted item', danger: true, run: () => setDeleting(menu.plan) },
+    ]} />}
+    {deleting && <DeleteDialog title="Delete allotted item?" name={deleting.name} what={' from ' + event.name} close={() => setDeleting(undefined)}
+      blocked={planUses(statement, deleting.id) ? transactions(planUses(statement, deleting.id)) + ' bought items under ' + deleting.name +
+        '. Use Cancel item instead, or link those items elsewhere first (Ledger, open the transaction, Edit transaction, Charged to).' : ''}
+      remove={() => editEvent((current) => ({ ...current, plans: current.plans.filter(({ id }) => id !== deleting.id) }))} />}
+    {deletingEvent && <DeleteDialog title="Delete event?" name={event.name} typeName close={() => setDeletingEvent(false)}
+      what={event.plans.length ? ' and its ' + event.plans.length + ' allotted item' + (event.plans.length === 1 ? '' : 's') : ''}
+      blocked={eventUses(statement, event.id) ? transactions(eventUses(statement, event.id)) + ' are charged to ' + event.name +
+        '. Charge their items to another event first (Ledger, open the transaction, Edit transaction, Charged to).' : ''}
+      remove={() => { back(); change((current) => ({ ...current, events: current.events.filter(({ id }) => id !== event.id) })) }} />}
     {shown && <Dialog title={shown.name + (shown.plan ? ' · items bought' : ' · unplanned purchase')} close={() => setViewing('')}>{() =>
       <div className="grid gap-4">
         <dl className="demo-ledger-summary">
@@ -147,6 +202,7 @@ function Worksheet({ event, statement, change, edit, back, openLedger, startAddi
               setViewing('')
               editEvent((current) => ({ ...current, plans: current.plans.map((row) => row.id === plan.id ? { ...row, cancelled: true } : row) }))
             }}>Cancel item</button>
+            <button type="button" className="demo-link demo-danger" onClick={() => { setViewing(''); setDeleting(plan) }}>Delete</button>
           </div>
         })()}
       </div>

@@ -161,6 +161,9 @@
 .demo-status[data-tone="out"] { background: color-mix(in srgb, var(--tone-out) 15%, transparent); color: var(--tone-out); }
 .demo-status[data-tone="owed"] { background: color-mix(in srgb, var(--tone-owed) 18%, transparent); color: var(--tone-owed); }
 .demo-error { color: var(--theme-error); }
+.demo-context-menu { position: fixed; z-index: 60; display: grid; min-width: 11rem; padding: .25rem; border: 1px solid var(--theme-line); border-radius: .5rem; background: var(--theme-surface); color: var(--theme-text); box-shadow: 0 8px 24px #0003; }
+.demo-context-menu button { justify-content: flex-start; text-align: left; border: 0; background: none; padding: .5rem .75rem; border-radius: .375rem; }
+.demo-context-menu button:hover, .demo-context-menu button:focus-visible { background: var(--theme-hover); }
 .demo-page-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem; }
 .demo-page-head > h2 { font-family: var(--font-display); font-size: 1.5rem; font-weight: 700; }
 .demo-section { display: grid; gap: .5rem; margin-top: 2rem; }
@@ -277,6 +280,8 @@
 .statement-demo .demo-folder-menu .demo-delete-option { color: var(--theme-error); }
 .statement-demo button.demo-danger { border-color: var(--theme-danger); background: var(--theme-danger); color: var(--theme-on-accent); }
 .statement-demo button.demo-danger:hover { background: var(--theme-danger-hover); }
+.statement-demo .demo-context-menu button.demo-danger, .statement-demo button.demo-link.demo-danger { border-color: transparent; background: none; color: var(--theme-danger); }
+.statement-demo .demo-context-menu button.demo-danger:hover { background: var(--theme-hover); }
 .demo-local-records { margin-top: 1.25rem; }
 .demo-balance {
   padding: clamp(1rem, 3vw, 1.8rem);
