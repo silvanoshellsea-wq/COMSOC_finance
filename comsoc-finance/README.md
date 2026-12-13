@@ -30,7 +30,7 @@ The workspace chooser lists saved statements. Reports visualize cash flow and ev
 - **General Ledger** lists the newest entries first. Add income, expenses, transfers, loans, and adjustments. An expense can be paid, to pay, or to reimburse. Settle it later with **Record payment**. Reverse a paid transaction with a reason. Its amounts cannot be edited.
 - **Receipts:** attach up to 10 photos or PDFs to one transaction, and choose which items each one covers. Add more later from the transaction details. The **Receipts** page groups them by event.
 - **Final Allocation** holds each event's budget and its allotted items, such as Decorations under Paskuhan. When you add an expense for that event, pick the allotted item on each item row, and it is deducted under that line. Items you already entered can be linked from **Allotted items** in the transaction details. An item can only link to allotted items in its own category.
-- **Cash & GCash** shows account movements. Use it to record funds received or a balance correction. **Reconciliation** records a counted balance and its difference without changing the ledger.
+- **Cash & GCash** shows account movements. Use it to record funds received or a balance correction. Its **Cash counts** section records a counted balance and its difference without changing the ledger. **Receipt storage** usage is in the account menu.
 - **Reports** visualize cash flow and event budgets and offer a consolidated CSV export.
 - **Account settings** change your display name and password. On the sign-in page, type the username (`treasurer` or `auditor`) so the browser can save the password. Tick **Keep me signed in** to stay signed in for 30 days instead of 8 hours.
 

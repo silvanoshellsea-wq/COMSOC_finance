@@ -3,7 +3,9 @@ import { ThemePicker } from './ThemePicker'
 import { useRef } from 'react'
 import type { ReactNode } from 'react'
 
-export function AccountMenu({ user, logout, openSettings }: { user: User; logout: ReactNode; openSettings: () => void }) {
+export function AccountMenu({ user, logout, openSettings, openStorage }: {
+  user: User; logout: ReactNode; openSettings: () => void; openStorage: () => void
+}) {
   const menu = useRef<HTMLDetailsElement>(null)
   const close = () => { if (menu.current) menu.current.open = false }
   return <details ref={menu} className="demo-account" onBlur={(event) => {
@@ -19,6 +21,7 @@ export function AccountMenu({ user, logout, openSettings }: { user: User; logout
       <p><strong>{user.display_name}</strong><span>{user.role === 'treasurer' ? 'Treasurer' : 'Auditor'}</span></p>
       <ThemePicker />
       <button type="button" onClick={() => { close(); openSettings() }}>Account settings</button>
+      <button type="button" onClick={() => { close(); openStorage() }}>Receipt storage</button>
       {logout}
     </div>
   </details>

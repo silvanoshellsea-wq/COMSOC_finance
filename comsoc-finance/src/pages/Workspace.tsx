@@ -21,7 +21,7 @@ import { ReceiptStorage } from './Storage'
 import { Workspaces } from './Workspaces'
 import { useEffect, useState } from 'react'
 
-const pages = ['Dashboard', 'General Ledger', 'Final Allocation', 'Cash & GCash', 'Receipts', 'Reconciliation', 'Reports', 'Usage & Limits'] as const
+const pages = ['Dashboard', 'General Ledger', 'Final Allocation', 'Cash & GCash', 'Receipts', 'Reports'] as const
 
 type Page = typeof pages[number] | 'Financial Workspaces'
 
@@ -37,6 +37,7 @@ export function Workspace({ user, onLogout, receiptUploads, databaseReceipts, br
   const [entryId, setEntryId] = useState('')
   const [ledgerEvent, setLedgerEvent] = useState('')
   const [accountSettings, setAccountSettings] = useState(false)
+  const [storageOpen, setStorageOpen] = useState(false)
   const [more, setMore] = useState(false)
   // Changes when the phone's + button asks the Ledger to open Add transaction.
   const [quickAdd, setQuickAdd] = useState(0)
@@ -76,7 +77,8 @@ export function Workspace({ user, onLogout, receiptUploads, databaseReceipts, br
       <button className="demo-link" disabled={Boolean(pending)} onClick={() => void reload()}>Reload saved statements</button>
     </div>}</>
 
-  const account = <AccountMenu user={user} logout={logout} openSettings={() => setAccountSettings(true)} />
+  const account = <AccountMenu user={user} logout={logout} openSettings={() => setAccountSettings(true)} openStorage={() => setStorageOpen(true)} />
+  const storage = storageOpen && <Dialog title="Receipt storage" close={() => setStorageOpen(false)}>{() => <ReceiptStorage />}</Dialog>
   const settings = accountSettings && <Dialog title="Account settings" close={() => setAccountSettings(false)}>{() => <div className="grid gap-3">
     <RecordForm key={user.display_name} title="Profile" resource="profile" label="Save profile"
       fields={[{ key: 'displayName', label: 'Display name', defaultValue: user.display_name, autoComplete: 'name' }]}
@@ -107,6 +109,7 @@ export function Workspace({ user, onLogout, receiptUploads, databaseReceipts, br
         remove={(id) => updateStatement(id, () => undefined)} />
     </main>
     {settings}
+    {storage}
   </div>
 
   const balances = finance(statement).balances
@@ -159,11 +162,14 @@ export function Workspace({ user, onLogout, receiptUploads, databaseReceipts, br
         openAllocation={() => navigate('Final Allocation')} />}
       {page === 'Cash & GCash' && <Cash key={quickAdd} startAdding={quickAdd > 0} statement={statement} change={change} edit={editable} recordedBy={user.display_name}
         openEntry={(id) => { navigate('General Ledger'); setEntryId(id) }} />}
+      {page === 'Cash & GCash' && <section className="demo-section">
+        <h2>Cash counts</h2>
+        <p className="demo-notice">Record what you physically counted. The difference is shown; the ledger is not changed.</p>
+        <Reconciliation key={selected} statement={statement} change={change} edit={editable} />
+      </section>}
       {page === 'Receipts' && (receiptUploads
         ? <Receipts statement={statement} openEntry={(id) => { navigate('General Ledger'); setEntryId(id) }} />
         : <p className="demo-panel">Receipt uploads are disabled on this hosted installation.</p>)}
-      {page === 'Reconciliation' && <Reconciliation key={selected} statement={statement} change={change} edit={editable} />}
-      {page === 'Usage & Limits' && <ReceiptStorage />}
       {page === 'Reports' && <Reports statement={statement} download={() => exportStatement(statement)}
         openEvent={(id) => { navigate('Final Allocation'); setEventId(id) }} />}
       </div>
@@ -185,11 +191,12 @@ export function Workspace({ user, onLogout, receiptUploads, databaseReceipts, br
       </div>}
     </nav>
     {settings}
+    {storage}
   </div>
 }
 
-const tabLabels: Partial<Record<Page, string>> = { 'General Ledger': 'Ledger', 'Final Allocation': 'Allocation', 'Cash & GCash': 'Cash', 'Usage & Limits': 'Storage' }
+const tabLabels: Partial<Record<Page, string>> = { 'General Ledger': 'Ledger', 'Final Allocation': 'Allocation', 'Cash & GCash': 'Cash' }
 
 const phonePages = ['Dashboard', 'General Ledger', 'Final Allocation', 'Cash & GCash'] as const
 
-const morePages = ['Receipts', 'Reconciliation', 'Reports', 'Usage & Limits'] as const
+const morePages = ['Receipts', 'Reports'] as const
