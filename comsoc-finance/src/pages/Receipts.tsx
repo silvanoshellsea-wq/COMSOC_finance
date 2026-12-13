@@ -1,20 +1,25 @@
 import { ReceiptItems, ReceiptPreview, receiptLabel } from '../components/Receipts'
 import { Sheet } from '../components/Sheet'
-import type { Statement } from '../lib/statementModel'
+import { itemEvent } from '../lib/statementModel'
+import type { Entry, Statement } from '../lib/statementModel'
 import { useState } from 'react'
 
 export function Receipts({ statement, openEntry }: { statement: Statement; openEntry: (id: string) => void }) {
   const [selectedGroup, setSelectedGroup] = useState<string | null>(null)
   const [selectedReceipt, setSelectedReceipt] = useState('')
   const receipts = statement.entries.flatMap((entry) => (entry.receipts ?? []).map((receipt, index) =>
-    ({ entry, receipt, file: receipt.file, label: receiptLabel(receipt, index) })))
+    ({ entry, receipt, file: receipt.file, label: receiptLabel(receipt, index),
+      // A receipt belongs to the events its covered items are charged to.
+      events: receipt.items.map((position) => itemEvent(entry, entry.items[position])) })))
+  const entryEvents = (entry: Entry) => entry.items.map((item) => itemEvent(entry, item))
+  const known = (id: string) => statement.events.some((event) => event.id === id)
   const groups = statement.events.map(({ id, name }) => ({
-    id, name, receipts: receipts.filter(({ entry }) => entry.eventId === id),
-    missing: statement.entries.filter((entry) => entry.eventId === id && !entry.receipts?.length && !entry.reverses),
+    id, name, receipts: receipts.filter(({ events }) => events.includes(id)),
+    missing: statement.entries.filter((entry) => entryEvents(entry).includes(id) && !entry.receipts?.length && !entry.reverses),
   }))
-  const unassigned = receipts.filter(({ entry }) => !statement.events.some(({ id }) => id === entry.eventId))
+  const unassigned = receipts.filter(({ events }) => !events.some(known))
   const unassignedMissing = statement.entries.filter((entry) => !entry.receipts?.length && !entry.reverses &&
-    !statement.events.some(({ id }) => id === entry.eventId))
+    !entryEvents(entry).some(known))
   if (unassigned.length || unassignedMissing.length) groups.push({
     id: '', name: 'No event assigned',
     receipts: unassigned, missing: unassignedMissing,

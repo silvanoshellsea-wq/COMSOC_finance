@@ -1,7 +1,7 @@
 import { receiptNames } from '../components/Receipts'
 import { downloadCsv } from '../lib/csv'
 import { money } from '../lib/format'
-import { amount, finance, ledger, movements } from '../lib/statementModel'
+import { amount, finance, ledger, movements, itemCategory, itemEvent } from '../lib/statementModel'
 import type { Statement } from '../lib/statementModel'
 
 function movementByMonth(statement: Statement) {
@@ -127,7 +127,9 @@ export function exportStatement(statement: Statement) {
     ...entries.map(({ entry, balances }) => {
       const delta = movements(entry)
       return [
-        entry.day, entry.id, events.get(entry.eventId) ?? '', entry.category, entry.items.map(({ name, quantity }) => quantity + ' × ' + name).join(' / '),
+        entry.day, entry.id,
+        [...new Set(entry.items.map((item) => events.get(itemEvent(entry, item)) ?? ''))].filter(Boolean).join(' / '),
+        [...new Set(entry.items.map((item) => itemCategory(entry, item)))].filter(Boolean).join(' / '), entry.items.map(({ name, quantity }) => quantity + ' × ' + name).join(' / '),
         entry.reverses ? 'Reversal of ' + entry.reverses : entry.kind, entry.status, entry.person, php(amount(entry)),
         php(delta.Cash), php(delta.GCash), php(balances.Cash), php(balances.GCash), receiptNames(entry), entry.notes,
       ]

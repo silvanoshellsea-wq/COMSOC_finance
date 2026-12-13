@@ -8,12 +8,42 @@ import type { User } from '../lib/api'
 import { downloadCsv } from '../lib/csv'
 import { flow, money, shortDate, statusTone, today, value } from '../lib/format'
 import { matchesLedgerEntry } from '../lib/ledgerSearch'
-import { accounts, amount, finance, kinds, ledger, maxReceipts, movements, parseMoney, postEntry, receiptItems } from '../lib/statementModel'
+import { accounts, amount, finance, itemCategory, itemEvent, kinds, ledger, maxReceipts, movements, parseMoney, postEntry, receiptItems } from '../lib/statementModel'
 import type { Account, Change, Entry, Kind, Statement, Status } from '../lib/statementModel'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 
-const blank = () => ({ id: crypto.randomUUID(), name: '', quantity: '1', price: '', planId: '', account: '' as Account | '' })
+const blank = () => ({ id: crypto.randomUUID(), name: '', quantity: '1', price: '', eventId: '', category: '', planId: '', account: '' as Account | '' })
+
+type Charge = { eventId: string; category: string; planId: string }
+
+// Stores an item's event and category only when they differ from its transaction's.
+const charged = (eventId: string, category: string, charge: Charge) => ({
+  eventId: charge.eventId !== eventId ? charge.eventId : undefined,
+  category: charge.eventId !== eventId || charge.category !== category ? charge.category : undefined,
+  planId: charge.planId || undefined,
+})
+
+// Every event, category and allotted item an item can be charged to.
+function ChargeSelect({ statement, value, onChange, label = 'Charge to', plans = true }: {
+  statement: Statement; value: Charge; onChange: (charge: Charge) => void; label?: string; plans?: boolean
+}) {
+  const key = (charge: Charge) => JSON.stringify([charge.eventId, charge.category, charge.planId])
+  return <label className="demo-txn-plan">{label}<select value={value.eventId && value.category ? key(value) : ''} onChange={(e) => {
+    const [eventId, category, planId] = e.target.value ? JSON.parse(e.target.value) as string[] : ['', '', '']
+    onChange({ eventId, category, planId })
+  }}>
+    <option value="">No event</option>
+    {statement.events.map((event) => <optgroup key={event.id} label={event.name}>
+      {event.categories.flatMap((category) => [
+        <option key={category} value={key({ eventId: event.id, category, planId: '' })}>{event.name}: {category}</option>,
+        ...event.plans.filter((plan) => plans && plan.category === category && (!plan.cancelled || plan.id === value.planId)).map((plan) =>
+          <option key={plan.id} value={key({ eventId: event.id, category, planId: plan.id })}>
+            {event.name}: {category}, {plan.name} ({money(plan.quantity * plan.price)})</option>),
+      ])}
+    </optgroup>)}
+  </select></label>
+}
 
 const columns = ['Transaction Date', 'Transaction ID', 'Event Name', 'Item / Material Name', 'Expense Category',
   'Quantity', 'Unit Price (PHP)', 'Total Amount (PHP)', 'Transaction Type', 'Payment Account', 'Payment Status', 'Person in Charge', 'Receipt', 'Notes']
@@ -32,8 +62,6 @@ export function EntryForm({ statement, change, close, receiptUploads, receiptLim
   }
 
   const [items, setItems] = useState([blank()])
-  const [eventId, setEventId] = useState('')
-  const [category, setCategory] = useState('')
   const [kind, setKind] = useState<Kind>('Expense')
   const [status, setStatus] = useState<Status>('Paid')
   const [drafts, setDrafts] = useState<ReceiptDraft[]>([])
@@ -43,18 +71,9 @@ export function EntryForm({ statement, change, close, receiptUploads, receiptLim
   const [receiptsOpen, setReceiptsOpen] = useState(false)
   const [error, setError] = useState('')
   const splitAccounts = kind === 'Expense' && status === 'Paid'
+  // Each item picks its own event; the first item's is stored as the transaction's.
+  const { eventId, category } = items[0]
   const event = statement.events.find((row) => row.id === eventId)
-  const plans = kind === 'Expense' ? event?.plans.filter((plan) => !plan.cancelled) ?? [] : []
-  const planCategory = (planId: string) => plans.find((plan) => plan.id === planId)?.category
-  // A category with exactly one allotted item links new items to it by default.
-  const defaultPlan = (name: string) => {
-    const matches = plans.filter((plan) => plan.category === name)
-    return matches.length === 1 ? matches[0].id : ''
-  }
-  function chooseCategory(name: string) {
-    setCategory(name)
-    setItems(items.map((item) => planCategory(item.planId) === name ? item : { ...item, planId: defaultPlan(name) }))
-  }
   const total = items.reduce((sum, row) => {
     try { return sum + parseMoney(row.price) * (Number(row.quantity) || 0) } catch { return sum }
   }, 0)
@@ -67,7 +86,7 @@ export function EntryForm({ statement, change, close, receiptUploads, receiptLim
       const entry: Entry = {
         id: crypto.randomUUID(), day: value(data, 'day'), eventId, category: event ? category : value(data, 'category'),
         items: items.map((row) => ({ name: row.name.trim(), quantity: Number(row.quantity), price: parseMoney(row.price),
-          planId: (kind === 'Expense' && row.planId) || undefined, account: splitAccounts ? row.account || undefined : undefined })),
+          ...charged(eventId, category, kind === 'Expense' ? row : { ...row, planId: '' }), account: splitAccounts ? row.account || undefined : undefined })),
         kind, status, account: status === 'To Reimburse' ? 'Personal Funds' : account,
         person: value(data, 'person'), notes: value(data, 'notes'),
         receipts: drafts.length ? toReceipts(drafts, items.map(({ id }) => id)) : undefined,
@@ -112,16 +131,6 @@ export function EntryForm({ statement, change, close, receiptUploads, receiptLim
               options={accounts} value={account} onChange={setAccount} />}
         </section>
 
-        <section className="demo-txn-group" aria-label="Event">
-          <label>Event<select value={eventId} onChange={(e) => {
-            setEventId(e.target.value)
-            setCategory('')
-            setItems(items.map((item) => ({ ...item, planId: '' })))
-          }}><option value="">No event</option>{statement.events.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
-          {event && <label>Category<select value={category} onChange={(e) => chooseCategory(e.target.value)} required>
-            <option value="">Choose category</option>{event.categories.map((name) => <option key={name}>{name}</option>)}</select></label>}
-        </section>
-
         <section className="demo-txn-section">
           <h3>Items</h3>
           <ol className="demo-txn-items">
@@ -137,21 +146,14 @@ export function EntryForm({ statement, change, close, receiptUploads, receiptLim
                   {items.length > 1 && <button type="button" className="demo-icon demo-txn-remove" aria-label={'Remove item ' + (index + 1)}
                     title="Remove item" onClick={() => setItems(items.filter((row) => row.id !== item.id))}>×</button>}
                 </div>
-                {plans.length > 0 && <label className="demo-txn-plan">Allotted item<select value={item.planId} onChange={(e) => {
-                  const category = planCategory(e.target.value)
-                  if (category) chooseCategory(category)
-                  setItems((current) => current.map((row) => row.id === item.id ? { ...row, planId: e.target.value } : row))
-                }}>
-                  <option value="">Not from an allotted item</option>
-                  {plans.map((plan) => <option value={plan.id} key={plan.id}>{plan.name} ({plan.category}, {money(plan.quantity * plan.price)})</option>)}
-                </select></label>}
+                {statement.events.length > 0 && <ChargeSelect statement={statement} value={item} onChange={edit} plans={kind === 'Expense'} />}
                 {splitAccounts && items.length > 1 && <label className="demo-txn-plan">Paid from<select value={item.account} onChange={(e) => edit({ account: e.target.value as Account | '' })}>
                   <option value="">Same as above</option>{accounts.map((option) => <option key={option}>{option}</option>)}
                 </select></label>}
               </li>
             })}
           </ol>
-          {items.length < 25 && <button type="button" className="demo-txn-add" onClick={() => setItems([...items, { ...blank(), planId: defaultPlan(category) }])}>
+          {items.length < 25 && <button type="button" className="demo-txn-add" onClick={() => setItems([...items, { ...blank(), eventId: items.at(-1)!.eventId, category: items.at(-1)!.category }])}>
             <span aria-hidden="true">+</span> Add another item</button>}
         </section>
 
@@ -230,16 +232,19 @@ export function Ledger({ statement, change, edit, user, receiptUploads, receiptL
     const delta = movements(entry)
     return accounts.filter((account) => delta[account] !== 0)
   }
+  // Items can be charged to different events, so one transaction may list several.
+  const eventIds = (entry: Entry) => [...new Set(entry.items.map((item) => itemEvent(entry, item)))].filter(Boolean)
+  const eventName = (entry: Entry) => eventIds(entry).map((id) => statement.events.find((row) => row.id === id)?.name).join(' / ') || undefined
+  const categories = (entry: Entry) => [...new Set(entry.items.map((item) => itemCategory(entry, item)))].filter(Boolean).join(' / ')
   const visible = ledger(statement).filter(({ entry }) => {
-    const event = statement.events.find((row) => row.id === entry.eventId)?.name
-    return (!type || entry.kind === type) && (!eventId || entry.eventId === eventId) &&
+    const event = eventName(entry)
+    return (!type || entry.kind === type) && (!eventId || eventIds(entry).includes(eventId)) &&
       (!accountFilter || paymentAccounts(entry).some((account) => account === accountFilter)) &&
       (!statusFilter || displayStatus(entry) === statusFilter) &&
       (!query || (result?.ids ? result.ids.has(entry.id) : matchesLedgerEntry(entry, event, query)))
   })
   if (newest) visible.reverse()
 
-  const eventName = (entry: Entry) => statement.events.find(({ id }) => id === entry.eventId)?.name
   const entryType = (entry: Entry) => entry.reverses ? 'Reversal' : entry.kind
 
   function exportLedger() {
@@ -247,7 +252,7 @@ export function Ledger({ statement, change, edit, user, receiptUploads, receiptL
     downloadCsv((filename || 'statement') + '-ledger.csv', [
       [...columns, 'Running Cash (PHP)', 'Running GCash (PHP)'],
       ...visible.map(({ entry, balances }) => [
-        entry.day, entry.id, eventName(entry) ?? '', entry.items.map(({ name }) => name).join(' / '), entry.category,
+        entry.day, entry.id, eventName(entry) ?? '', entry.items.map(({ name }) => name).join(' / '), categories(entry),
         entry.items.length === 1 ? entry.items[0].quantity : entry.items.map(({ quantity }) => quantity).join(' / '),
         entry.items.length === 1 ? entry.items[0].price / 100 : entry.items.map(({ price }) => (price / 100).toFixed(2)).join(' / '),
         amount(entry) / 100, entryType(entry), paymentAccounts(entry).join(' / '), displayStatus(entry), entry.person,
@@ -351,7 +356,7 @@ export function Ledger({ statement, change, edit, user, receiptUploads, receiptL
             <button type="button" className="demo-cell-main" aria-haspopup="dialog" onClick={open}>{entry.items.map((item) => item.name).join(' / ')}</button>
             <span>{entry.person}</span>
           </div>,
-          <div key="event" className="demo-cell"><span>{eventName(entry) ?? '—'}</span>{entry.category && <span>{entry.category}</span>}</div>,
+          <div key="event" className="demo-cell"><span>{eventName(entry) ?? '—'}</span>{categories(entry) && <span>{categories(entry)}</span>}</div>,
           entryType(entry), paymentAccounts(entry).join(' / '),
           <span key="amount" className="demo-amount" data-tone={tone}>{sign}{money(amount(entry))}</span>,
           <span key="status" className="demo-status" data-tone={statusTone(displayStatus(entry))}>{displayStatus(entry)}</span>,
@@ -372,12 +377,20 @@ export function Ledger({ statement, change, edit, user, receiptUploads, receiptL
           <ReceiptButton file={receipt.file} label={receiptLabel(receipt, index)} /> covers {receiptItems(details, receipt).map(({ name }) => name).join(', ')}
         </li>)}</ul>
       </div>}
-      {receiptUploads && edit && (details.receipts?.length ?? 0) < maxReceipts &&
+      <dl className="demo-ledger-summary">
+        <div><dt>Total</dt><dd>{money(amount(details))}</dd></div>
+        <div><dt>Type</dt><dd>{entryType(details)}</dd></div>
+        {eventName(details) && <div><dt>Event</dt><dd>{eventName(details)}{categories(details) && ', ' + categories(details)}</dd></div>}
+        <div><dt>Person in charge</dt><dd>{details.person}</dd></div>
+        {details.notes && <div><dt>Notes</dt><dd>{details.notes}</dd></div>}
+      </dl>
+      {Boolean(details.history?.length) && <details><summary>Activity history</summary><ul>{details.history?.map((event) =>
+        <li key={event.id}>{new Date(event.at).toLocaleString()} · {event.detail}</li>)}</ul></details>}
+      {edit && <details><summary className="demo-link">Edit transaction</summary><div className="grid gap-4 pt-3">
+      {receiptUploads && (details.receipts?.length ?? 0) < maxReceipts &&
         <AttachReceipts key={details.receipts?.length ?? 0} entry={details} change={change} receiptLimit={receiptLimit} />}
-      {edit && <AllottedItems entry={details} statement={statement} change={change} actor={user.display_name} />}
-      {Boolean(details.history?.length) && <div><h3>Activity history</h3><ul>{details.history?.map((event) =>
-        <li key={event.id}>{new Date(event.at).toLocaleString()} · {event.detail}</li>)}</ul></div>}
-      {edit && <form className="demo-form" onSubmit={(e) => {
+      <AllottedItems entry={details} statement={statement} change={change} actor={user.display_name} />
+      <form className="demo-form" onSubmit={(e) => {
         e.preventDefault()
         const form = new FormData(e.currentTarget)
         const person = value(form, 'person')
@@ -391,13 +404,8 @@ export function Ledger({ statement, change, edit, user, receiptUploads, receiptL
         <label>Person in charge<input name="person" defaultValue={details.person} required maxLength={120} /></label>
         <label>Notes<input name="notes" defaultValue={details.notes} maxLength={500} /></label>
         <button>Save details</button>
-      </form>}
-      {edit && canSettle && <form className="demo-form" onSubmit={(e) => settle(e, details)}>
-        <label>Payment date<input name="day" type="date" defaultValue={today()} required /></label>
-        <label>Pay from<select name="account">{accounts.map((account) => <option key={account}>{account}</option>)}</select></label>
-        <button>Record payment of {money(amount(details))}</button>
-      </form>}
-      {edit && details.status === 'Paid' && !details.reverses && !reversed.has(details.id) && <form className="demo-form" onSubmit={(e) => {
+      </form>
+      {details.status === 'Paid' && !details.reverses && !reversed.has(details.id) && <form className="demo-form" onSubmit={(e) => {
         e.preventDefault()
         const reason = value(new FormData(e.currentTarget), 'reason')
         if (!reason) return
@@ -405,6 +413,12 @@ export function Ledger({ statement, change, edit, user, receiptUploads, receiptL
           reverses: details.id, settles: undefined, notes: reason, receipts: undefined, review: undefined, history: undefined }
         change((current) => ({ ...current, entries: [...current.entries, reversal] }))
       }}><label>Reversal reason<input name="reason" required maxLength={500} /></label><button>Reverse transaction</button></form>}
+      </div></details>}
+      {edit && canSettle && <form className="demo-form" onSubmit={(e) => settle(e, details)}>
+        <label>Payment date<input name="day" type="date" defaultValue={today()} required /></label>
+        <label>Pay from<select name="account">{accounts.map((account) => <option key={account}>{account}</option>)}</select></label>
+        <button>Record payment of {money(amount(details))}</button>
+      </form>}
       {auditor && details.createdBy === user.id && <p className="demo-notice">You recorded this transaction, so another reviewer must verify it.</p>}
       {auditor && details.createdBy !== user.id && <div className="demo-actions">{(['Verified', 'Flagged'] as const).map((review) =>
         <button key={review} onClick={() => {
@@ -419,28 +433,20 @@ export function Ledger({ statement, change, edit, user, receiptUploads, receiptL
 }
 
 export function AllottedItems({ entry, statement, change, actor }: { entry: Entry; statement: Statement; change: Change; actor: string }) {
-  const event = statement.events.find(({ id }) => id === entry.eventId)
-  if (entry.kind !== 'Expense' || entry.reverses || !event) return null
-  const options = event.plans.filter((plan) => plan.category === entry.category)
-  if (!options.length) return <p className="text-sm">No allotted items in the {entry.category} category of {event.name}.</p>
+  const [charges, setCharges] = useState<Charge[]>(() => entry.items.map((item) =>
+    ({ eventId: itemEvent(entry, item), category: itemCategory(entry, item), planId: item.planId ?? '' })))
+  if (entry.kind !== 'Expense' || entry.reverses || !statement.events.length) return null
   return <form className="demo-form" onSubmit={(e) => {
     e.preventDefault()
-    const form = new FormData(e.currentTarget)
-    const planIds = entry.items.map((_, index) => value(form, 'plan' + index) || undefined)
-    if (planIds.every((planId, index) => planId === entry.items[index].planId)) return
-    const audit = { id: crypto.randomUUID(), at: new Date().toISOString(), detail: actor + ' changed the allotted items.' }
-    change((current) => ({ ...current, entries: current.entries.map((row) => row.id === entry.id ? {
-      ...row, items: row.items.map((item, index) => ({ ...item, planId: planIds[index] })), history: [...(row.history ?? []), audit],
-    } : row) }))
+    const items = entry.items.map((item, index) => ({ ...item, ...charged(entry.eventId, entry.category, charges[index]) }))
+    if (JSON.stringify(items) === JSON.stringify(entry.items)) return
+    const audit = { id: crypto.randomUUID(), at: new Date().toISOString(), detail: actor + ' changed where items are charged.' }
+    change((current) => ({ ...current, entries: current.entries.map((row) => row.id === entry.id
+      ? { ...row, items, history: [...(row.history ?? []), audit] } : row) }))
   }}>
-    <h3 className="demo-span font-semibold">Allotted items</h3>
-    {entry.items.map((item, index) => <label key={index}>{item.name}
-      <select name={'plan' + index} defaultValue={item.planId ?? ''}>
-        <option value="">Not from an allotted item</option>
-        {options.filter((plan) => !plan.cancelled || plan.id === item.planId).map((plan) =>
-          <option key={plan.id} value={plan.id}>{plan.name}{plan.cancelled ? ' (cancelled)' : ''}</option>)}
-      </select>
-    </label>)}
-    <button>Save allotted items</button>
+    <h3 className="demo-span font-semibold">Charged to</h3>
+    {entry.items.map((item, index) => <ChargeSelect key={index} label={item.name} statement={statement} value={charges[index]}
+      onChange={(charge) => setCharges(charges.map((row, i) => i === index ? charge : row))} />)}
+    <button>Save</button>
   </form>
 }

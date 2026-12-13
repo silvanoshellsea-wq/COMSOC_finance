@@ -161,6 +161,8 @@
 .demo-status[data-tone="out"] { background: color-mix(in srgb, var(--tone-out) 15%, transparent); color: var(--tone-out); }
 .demo-status[data-tone="owed"] { background: color-mix(in srgb, var(--tone-owed) 18%, transparent); color: var(--tone-owed); }
 .demo-error { color: var(--theme-error); }
+.demo-page-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem; }
+.demo-page-head > h2 { font-family: var(--font-display); font-size: 1.5rem; font-weight: 700; }
 .demo-section { display: grid; gap: .5rem; margin-top: 2rem; }
 .demo-section > h2 { font-size: 1.25rem; font-weight: 700; }
 .demo-section > .demo-notice { margin-bottom: .5rem; }

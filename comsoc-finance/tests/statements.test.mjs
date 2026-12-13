@@ -33,6 +33,21 @@ test('paid items can draw from different accounts inside one Ledger expense', ()
   assert.deepEqual(finance(reversed).balances, semester.opening)
 })
 
+test('items in one transaction can be charged to different events', () => {
+  const [semester] = demoStatements
+  const both = { ...semester, events: [...semester.events, { id: 'night', name: 'CCS Night', budget: 50000, categories: ['Food'], plans: [] }] }
+  const mixed = { ...entry, status: 'To Pay', items: [...entry.items,
+    { name: 'Jollibee', quantity: 1, price: 30000, eventId: 'night', category: 'Food' }] }
+  const posted = postEntry(both, mixed)
+  assert.equal(finance(posted, 'academic').payments, 10000)
+  assert.equal(finance(posted, 'night').payments, 30000)
+  assert.deepEqual(worksheet(posted, both.events[1]).map(({ actuals }) => actuals[0].item.name), ['Jollibee'])
+  const paid = postEntry(posted, { ...mixed, id: 'pay', status: 'Paid', kind: 'Payment', settles: mixed.id })
+  assert.equal(finance(paid, 'night').spent, 30000)
+  assert.equal(finance(paid, 'academic').spent, 10000)
+  assert.throws(() => postEntry(both, { ...mixed, items: [{ ...mixed.items[1], category: 'Prizes' }] }), /category/)
+})
+
 test('one Ledger transaction can hold several receipts, each covering selected items', () => {
   const [semester] = demoStatements
   const file = new File(['sample'], 'receipt.png', { type: 'image/png' })

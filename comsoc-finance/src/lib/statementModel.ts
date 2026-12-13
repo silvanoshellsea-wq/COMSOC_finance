@@ -3,7 +3,8 @@ export type Status = 'Paid' | 'To Pay' | 'To Reimburse'
 export type Kind = 'Income' | 'Expense' | 'Payment' | 'Reimbursement' | 'Transfer' | 'Loan received' | 'Loan issued' | 'Loan repayment received' | 'Loan repayment paid' | 'Adjustment in' | 'Adjustment out'
 export type Plan = { id: string; category: string; name: string; quantity: number; price: number; cancelled: boolean }
 export type Event = { id: string; name: string; budget: number | null; categories: string[]; plans: Plan[] }
-export type Item = { name: string; quantity: number; price: number; planId?: string; account?: Account }
+// eventId/category: set only when this item is charged to a different event or category than its transaction.
+export type Item = { name: string; quantity: number; price: number; planId?: string; account?: Account; eventId?: string; category?: string }
 export type ReceiptFile = File | { name: string; type: string; url: string }
 // items: positions in Entry.items that this receipt covers.
 // number: the receipt or OR number written on the paper receipt, if any.
@@ -25,6 +26,10 @@ export const kinds: Kind[] = ['Income', 'Expense', 'Reimbursement', 'Transfer', 
   'Loan repayment received', 'Loan repayment paid', 'Adjustment in', 'Adjustment out']
 export const incoming: Kind[] = ['Income', 'Loan received', 'Loan repayment received', 'Adjustment in']
 export const amount = (entry: Entry) => entry.items.reduce((sum, item) => sum + item.quantity * item.price, 0)
+export const itemEvent = (entry: Entry, item: Item) => item.eventId ?? entry.eventId
+export const itemCategory = (entry: Entry, item: Item) => item.category ?? entry.category
+export const eventAmount = (entry: Entry, eventId: string) => entry.items.reduce((sum, item) =>
+  sum + (itemEvent(entry, item) === eventId ? item.quantity * item.price : 0), 0)
 export const receiptItems = (entry: Entry, receipt: Pick<Receipt, 'items'>) =>
   entry.items.filter((_, index) => receipt.items.includes(index))
 export const maxReceipts = 10
@@ -69,10 +74,12 @@ export function ledger(statement: Statement) {
 
 export function finance(statement: Statement, eventId?: string) {
   const reversed = new Set(statement.entries.flatMap((entry) => entry.reverses ? [entry.reverses] : []))
-  const entries = statement.entries.filter((entry) => !entry.reverses && !reversed.has(entry.id) &&
-    (!eventId || eventId === entry.eventId))
+  const entries = statement.entries.filter((entry) => !entry.reverses && !reversed.has(entry.id))
   const settled = new Set(entries.flatMap((entry) => entry.settles ? [entry.settles] : []))
-  const sum = (predicate: (entry: Entry) => boolean) => entries.filter(predicate).reduce((total, entry) => total + amount(entry), 0)
+  const byId = new Map(statement.entries.map((entry) => [entry.id, entry]))
+  // A payment counts toward the events its expense's items are charged to.
+  const share = (entry: Entry) => eventId ? eventAmount(byId.get(entry.settles ?? '') ?? entry, eventId) : amount(entry)
+  const sum = (predicate: (entry: Entry) => boolean) => entries.filter(predicate).reduce((total, entry) => total + share(entry), 0)
   const received = sum((entry) => entry.kind === 'Income')
   const spent = sum((entry) => (entry.kind === 'Expense' || Boolean(entry.settles)) && entry.status === 'Paid')
   const unpaid = (entry: Entry) => entry.kind === 'Expense' && !settled.has(entry.id)
@@ -90,8 +97,9 @@ export function finance(statement: Statement, eventId?: string) {
 export function worksheet(statement: Statement, event: Event) {
   const reversed = new Set(statement.entries.flatMap((entry) => entry.reverses ? [entry.reverses] : []))
   const entries = statement.entries.filter((entry) => entry.kind === 'Expense' && !entry.reverses &&
-    !reversed.has(entry.id) && entry.eventId === event.id)
+    !reversed.has(entry.id))
   const actuals = entries.flatMap((entry) => entry.items.map((item, index) => ({ entry, item, index })))
+    .filter(({ entry, item }) => itemEvent(entry, item) === event.id)
   return [
     ...event.plans.map((plan) => ({ plan, actuals: actuals.filter(({ item }) => item.planId === plan.id) })),
     ...actuals.filter(({ item }) => !event.plans.some((plan) => plan.id === item.planId))
@@ -119,9 +127,14 @@ export function postEntry(statement: Statement, entry: Entry): Statement {
   const event = statement.events.find((event) => event.id === entry.eventId)
   if (entry.eventId && !event) throw new Error('Choose an event from this statement.')
   if (event && !event.categories.includes(entry.category)) throw new Error('Choose an event category.')
-  if (!entry.settles && entry.items.some(({ planId }) => planId && !event?.plans.some((plan) =>
-    plan.id === planId && !plan.cancelled && plan.category === entry.category))) {
-    throw new Error('Choose an active planned item in this category.')
+  for (const item of entry.items) {
+    const charged = statement.events.find(({ id }) => id === itemEvent(entry, item))
+    if (itemEvent(entry, item) && !charged) throw new Error('Choose an event from this statement.')
+    if (charged && !charged.categories.includes(itemCategory(entry, item))) throw new Error('Choose a category for each item.')
+    if (!entry.settles && item.planId && !charged?.plans.some((plan) =>
+      plan.id === item.planId && !plan.cancelled && plan.category === itemCategory(entry, item))) {
+      throw new Error('Choose an active planned item in this category.')
+    }
   }
   if (entry.settles) {
     const obligation = statement.entries.find((row) => row.id === entry.settles)

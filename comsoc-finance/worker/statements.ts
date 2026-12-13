@@ -25,7 +25,8 @@ const unique = (ids: unknown[]) => new Set(ids).size === ids.length
 const maxPrice = 9_999_999_999
 const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right)
 const startsWith = (before: unknown[], after: unknown[]) => same(after.slice(0, before.length), before)
-const withoutPlans = (items: Entry['items']) => items.map(({ planId: _planId, ...item }) => item)
+// Where an item is charged (event, category, allotted item) may change after posting.
+const withoutPlans = (items: Entry['items']) => items.map(({ planId: _planId, eventId: _eventId, category: _category, ...item }) => item)
 
 function load(data: string) {
   const statement = JSON.parse(data) as StoredStatement
@@ -36,6 +37,15 @@ function load(data: string) {
     delete entry.receiptItemIndexes
   }
   return statement
+}
+
+// The item's event (its own or its transaction's) must exist and hold its category and allotted item.
+function chargedValidly(data: StoredStatement, entry: StoredEntry, item: StoredEntry['items'][number]) {
+  const eventId = item.eventId ?? entry.eventId
+  const category = item.category ?? entry.category
+  const event = data.events.find((row) => row.id === eventId)
+  return (!eventId || Boolean(event?.categories.includes(category))) &&
+    (!item.planId || Boolean(event?.plans.some((plan) => plan.id === item.planId && plan.category === category)))
 }
 
 function valid(data: StoredStatement, id: string) {
@@ -64,7 +74,8 @@ function valid(data: StoredStatement, id: string) {
         Array.isArray(entry.items) && entry.items.length > 0 && entry.items.length <= 25 &&
         entry.items.every((item) => text(item.name, 150) && item.name.trim() && integer(item.quantity, 1, 999) &&
           integer(item.price, 1, maxPrice) && (item.account === undefined || (entry.kind === 'Expense' && entry.status === 'Paid' && account(item.account))) &&
-          (!item.planId || event?.plans.some((plan) => plan.id === item.planId && plan.category === entry.category))) &&
+          (item.eventId === undefined || text(item.eventId, 100)) && (item.category === undefined || text(item.category, 80)) &&
+          chargedValidly(data, entry, item)) &&
         (!entry.settles || data.entries.some((row) => row.id === entry.settles && row.kind === 'Expense' && row.status !== 'Paid')) &&
         (!entry.reverses || data.entries.some((row) => row.id === entry.reverses && row.status === 'Paid' && !row.reverses)) &&
         (entry.review === undefined || entry.review === 'Verified' || entry.review === 'Flagged') &&

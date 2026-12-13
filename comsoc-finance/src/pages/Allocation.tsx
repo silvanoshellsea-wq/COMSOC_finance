@@ -1,23 +1,17 @@
 import type { Event } from '../lib/statementModel'
 import { Dialog } from '../components/Dialog'
-import { ReceiptButton, receiptLabel } from '../components/Receipts'
 import { Sheet } from '../components/Sheet'
 import { money, value } from '../lib/format'
-import { finance, itemAllocation, parseMoney, worksheet } from '../lib/statementModel'
+import { finance, itemAllocation, itemCategory, parseMoney, worksheet } from '../lib/statementModel'
 import type { Change, Plan, Statement } from '../lib/statementModel'
 import { useId, useState } from 'react'
 import type { FormEvent } from 'react'
 
 type Line = ReturnType<typeof worksheet>[number]
 
-function AllocationIcon({ label, icon, onClick, add = false }: {
-  label: string; icon: string; onClick: () => void; add?: boolean
-}) {
-  // On phones the floating + button does the add action instead.
-  return <button type="button" className={add ? 'demo-primary demo-icon demo-phone-hide' : 'demo-icon'} title={label}
-    aria-label={label} aria-haspopup={add ? 'dialog' : undefined} onClick={onClick}>
-    <span aria-hidden="true">{icon}</span>
-  </button>
+// On phones the floating + button does the add action instead.
+function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return <button type="button" className="demo-primary demo-phone-hide" aria-haspopup="dialog" onClick={onClick}>+ {label}</button>
 }
 
 export function Allocation({ statement, change, edit, eventId, openEvent, openLedger, startAdding = false }: {
@@ -45,7 +39,10 @@ export function Allocation({ statement, change, edit, eventId, openEvent, openLe
   }
 
   return <div className="grid gap-4">
-    {edit && <div className="demo-actions demo-phone-hide"><AllocationIcon icon="+" label="Add event" add onClick={() => { setError(''); setAdding(true) }} /></div>}
+    <div className="demo-page-head">
+      <h2>Events</h2>
+      {edit && <AddButton label="Add event" onClick={() => { setError(''); setAdding(true) }} />}
+    </div>
     <Sheet title="Final Allocation" columns={['Event', 'Allocated', 'Spent', 'To Pay', 'Available']} phone={['Event', 'Available']}
       rows={statement.events.map((event) => {
         const totals = finance(statement, event.id)
@@ -96,13 +93,15 @@ function Worksheet({ event, statement, change, edit, back, openLedger, startAddi
   const shown = rows.find(({ id }) => id === viewing)
 
   return <div className="grid gap-4">
-    <div className="demo-actions">
-      <AllocationIcon icon="←" label="Back to Final Allocation" onClick={back} />
-      <AllocationIcon icon="↗" label="View event in Ledger" onClick={() => openLedger()} />
-      {edit && <AllocationIcon icon="+" label="Add allotted item" add onClick={() => setAdding(true)} />}
+    <button type="button" className="demo-link justify-self-start" onClick={back}>← All events</button>
+    <div className="demo-page-head">
+      <h2>{event.name}</h2>
+      <div className="demo-actions">
+        <button type="button" onClick={() => openLedger()}>View in Ledger</button>
+        {edit && <AddButton label="Add allotted item" onClick={() => setAdding(true)} />}
+      </div>
     </div>
     <section className="demo-panel grid gap-3">
-      <h2>{event.name} Breakdown</h2>
       <dl className="demo-ledger-summary">
         <div><dt>Event budget</dt><dd>{money(totals.allocated)}</dd></div>
         <div><dt>Spent</dt><dd>{money(totals.spent)}</dd></div>
@@ -115,25 +114,14 @@ function Worksheet({ event, statement, change, edit, back, openLedger, startAddi
             unassigned > 0 ? money(unassigned) + ' left to allot.' : money(-unassigned) + ' over the event budget.')}
       </p>
     </section>
-    <Sheet title={event.name + ' allocation breakdown'} columns={['Allotted Item', 'Category', 'Allocated', 'Spent', 'To Pay', 'Available', 'Actions']}
-      phone={['Allotted Item', 'Available']}
+    <Sheet title={event.name + ' allocation breakdown'} columns={['Allotted Item', 'Category', 'Allocated', 'Spent', 'To Pay', 'Available']}
+      phone={['Allotted Item', 'Available']} numeric={['Available']}
       rows={rows.map(({ id, plan, actuals, name, allocated, spent, toPay, available }) => {
-        const transactionIds = new Set(actuals.map(({ entry }) => entry.id))
         return { id, open: () => setViewing(id), cells: [
           <button key="name" type="button" className="demo-link" aria-haspopup="dialog" title="Show items bought under this allotted item"
             onClick={() => setViewing(id)}>{name}{plan?.cancelled && <> · Cancelled</>}{!plan && <> · Unplanned</>}</button>,
-          plan?.category ?? actuals[0].entry.category,
+          plan?.category ?? itemCategory(actuals[0].entry, actuals[0].item),
           money(allocated), money(spent), money(toPay), <span key="available" className={available < 0 ? 'demo-error' : undefined}>{money(available)}</span>,
-          <div key="actions" className="demo-actions">
-            {[...transactionIds].map((id) => <AllocationIcon icon="↗" label={'Open Ledger transaction ' + id.slice(0, 8)} key={id}
-              onClick={() => openLedger(id)} />)}
-            {edit && plan && !plan.cancelled && <>
-              <button className="demo-link" onClick={() => { setEditing(plan); setAdding(true) }}>Edit</button>
-              <button className="demo-link" onClick={() => editEvent((current) => ({
-                ...current, plans: current.plans.map((row) => row.id === plan.id ? { ...row, cancelled: true } : row),
-              }))}>Cancel item</button>
-            </>}
-          </div>,
         ] }
       })} />
     {shown && <Dialog title={shown.name + (shown.plan ? ' · items bought' : ' · unplanned purchase')} close={() => setViewing('')}>{() =>
@@ -145,13 +133,9 @@ function Worksheet({ event, statement, change, edit, back, openLedger, startAddi
           <div><dt>Available</dt><dd className={shown.available < 0 ? 'demo-error' : undefined}>{money(shown.available)}</dd></div>
         </dl>
         {shown.actuals.length ? <Sheet title={'Items bought under ' + shown.name}
-          columns={['Date', 'Item', 'Quantity', 'Unit Price', 'Total', 'Status', 'Receipts', 'Ledger']}
-          rows={shown.actuals.map(({ entry, item, index }) => ({ id: entry.id + '-' + index, cells: [
-            entry.day, item.name, item.quantity, money(item.price), money(item.quantity * item.price),
-            paid(entry) ? (entry.status === 'Paid' ? 'Paid' : 'Settled') : entry.status,
-            <div key="receipts" className="grid gap-1">{entry.receipts?.map((receipt, n) => receipt.items.includes(index) &&
-              <ReceiptButton key={receipt.id} file={receipt.file} label={receiptLabel(receipt, n)} />) ?? '—'}</div>,
-            <button key="open" type="button" className="demo-link" onClick={() => openLedger(entry.id)}>Open</button>,
+          columns={['Item', 'Price']}
+          rows={shown.actuals.map(({ entry, item, index }) => ({ id: entry.id + '-' + index, open: () => openLedger(entry.id), cells: [
+            item.name, money(item.quantity * item.price),
           ] }))} />
           : <p>No items bought under this allotted item yet. When adding an expense for {event.name}, choose
             {' '}<strong>{shown.name}</strong> in the item's <strong>Allotted item</strong> dropdown.</p>}
