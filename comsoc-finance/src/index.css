@@ -1,5 +1,10 @@
 @import "tailwindcss";
 
+@theme {
+  --font-sans: "Figtree", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Familjen Grotesk", "Figtree", ui-sans-serif, system-ui, sans-serif;
+}
+
 @layer base {
   :root {
     --theme-bg: #f5f5f8;
@@ -20,6 +25,13 @@
     --theme-danger: #a52a35;
     --theme-danger-hover: #85202a;
     --theme-error: #a52a35;
+    /* Money meaning, used only on amounts and status pills. */
+    --tone-in: #1d7253;
+    --tone-out: #b3313f;
+    --tone-owed: #8f5a00;
+    --band: #4b3f6e;
+    --band-text: #fff;
+    --band-muted: #d9d1ec;
     --finance-wave-ink: rgb(250 247 239 / 65%);
     --finance-lavender: #b6aac7;
     --finance-periwinkle: #9f9bc3;
@@ -49,6 +61,12 @@
     --theme-soft: #282232;
     --theme-badge-text: #e2eff1;
     --theme-error: #ffacb2;
+    --tone-in: #74d3a8;
+    --tone-out: #ff9ca7;
+    --tone-owed: #f0c068;
+    --band: #2f2740;
+    --band-text: #f5eefc;
+    --band-muted: #c5b9d2;
     --finance-lavender: #443554;
     --finance-periwinkle: #51436a;
     --finance-sea-glass: #506c70;
@@ -72,6 +90,12 @@
     --theme-row-hover: #eff0dc;
     --theme-soft: #f8f2e4;
     --theme-badge-text: #16330d;
+    --tone-in: #2f6b1f;
+    --tone-out: #a4202a;
+    --tone-owed: #865400;
+    --band: #16330d;
+    --band-text: #fff7e6;
+    --band-muted: #e5dcb7;
     --finance-lavender: #e5dcb7;
     --finance-periwinkle: #db3e3e;
     --finance-sea-glass: #7ea366;
@@ -98,6 +122,12 @@
     --theme-row-hover: #3d3027;
     --theme-soft: #302222;
     --theme-badge-text: #f3edce;
+    --tone-in: #a9d68e;
+    --tone-out: #ff9e94;
+    --tone-owed: #f0c068;
+    --band: #3a1616;
+    --band-text: #f7edd6;
+    --band-muted: #d4c4ad;
     --finance-lavender: #701414;
     --finance-periwinkle: #9b2828;
     --finance-sea-glass: #5c754d;

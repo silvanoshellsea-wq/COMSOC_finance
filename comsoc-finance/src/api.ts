@@ -1,5 +1,4 @@
-export type Row = Record<string, string | number | null>
-export type User = { username: string; display_name: string; role: 'treasurer' | 'auditor' }
+export type User = { id: string; username: string; display_name: string; role: 'treasurer' | 'auditor' }
 export type Session = { user: User | null; setupRequired: boolean; receiptUploads: boolean; databaseReceipts: boolean; browserPasswordDerivation: string | null }
 
 export async function passwordFields(data: FormData, publicSalt: string | null, fields: Record<string, string>) {

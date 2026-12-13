@@ -15,6 +15,8 @@ export default function StatementDialog({ title, close, children }: {
   }
   return <dialog ref={ref} className="demo-entry-dialog" aria-labelledby={titleId} onCancel={(event) => {
     event.preventDefault()
+    // Escape closes only this dialog, not one it is nested in.
+    event.stopPropagation()
     dismiss()
   }}>
     <div className="demo-entry-heading mb-4">

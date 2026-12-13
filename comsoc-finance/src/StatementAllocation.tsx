@@ -4,27 +4,30 @@ import StatementDialog from './StatementDialog'
 import { money } from './api'
 import { finance, itemAllocation, parseMoney, worksheet } from './statementModel'
 import type { Event, Plan, Statement } from './statementModel'
-import { Sheet, value } from './StatementLedger'
+import { ReceiptButton, Sheet, receiptLabel, value } from './StatementLedger'
 import type { Change } from './StatementLedger'
+
+type Line = ReturnType<typeof worksheet>[number]
 
 function AllocationIcon({ label, icon, onClick, add = false }: {
   label: string; icon: string; onClick: () => void; add?: boolean
 }) {
-  return <button type="button" className={add ? 'demo-primary demo-icon' : 'demo-icon'} title={label}
+  // On phones the floating + button does the add action instead.
+  return <button type="button" className={add ? 'demo-primary demo-icon demo-phone-hide' : 'demo-icon'} title={label}
     aria-label={label} aria-haspopup={add ? 'dialog' : undefined} onClick={onClick}>
     <span aria-hidden="true">{icon}</span>
   </button>
 }
 
-export default function StatementAllocation({ statement, change, edit, eventId, openEvent, openLedger }: {
+export default function StatementAllocation({ statement, change, edit, eventId, openEvent, openLedger, startAdding = false }: {
   statement: Statement; change: Change; edit: boolean; eventId: string;
-  openEvent: (id: string) => void; openLedger: (eventId: string, entryId?: string) => void
+  openEvent: (id: string) => void; openLedger: (eventId: string, entryId?: string) => void; startAdding?: boolean
 }) {
-  const [adding, setAdding] = useState(false)
+  const [adding, setAdding] = useState(startAdding && edit && !eventId)
   const [error, setError] = useState('')
   const event = statement.events.find((row) => row.id === eventId)
   if (event) return <Worksheet key={event.id} event={event} statement={statement} change={change}
-    edit={edit} back={() => openEvent('')} openLedger={(id) => openLedger(event.id, id)} />
+    edit={edit} back={() => openEvent('')} openLedger={(id) => openLedger(event.id, id)} startAdding={startAdding} />
 
   function addEvent(e: FormEvent<HTMLFormElement>, dismiss: () => void) {
     e.preventDefault()
@@ -41,11 +44,11 @@ export default function StatementAllocation({ statement, change, edit, eventId, 
   }
 
   return <div className="grid gap-4">
-    {edit && <div className="demo-actions"><AllocationIcon icon="+" label="Add event" add onClick={() => { setError(''); setAdding(true) }} /></div>}
-    <Sheet title="Final Allocation" columns={['Event', 'Allocated', 'Spent', 'To Pay', 'Available']}
+    {edit && <div className="demo-actions demo-phone-hide"><AllocationIcon icon="+" label="Add event" add onClick={() => { setError(''); setAdding(true) }} /></div>}
+    <Sheet title="Final Allocation" columns={['Event', 'Allocated', 'Spent', 'To Pay', 'Available']} phone={['Event', 'Available']}
       rows={statement.events.map((event) => {
         const totals = finance(statement, event.id)
-        return { id: event.id, cells: [<button className="demo-link" onClick={() => openEvent(event.id)}>{event.name}</button>,
+        return { id: event.id, open: () => openEvent(event.id), cells: [<button key="event" className="demo-link" onClick={() => openEvent(event.id)}>{event.name}</button>,
           money(totals.allocated), money(totals.spent), money(totals.payments + totals.reimbursements), money(totals.available)] }
       })} />
     {edit && adding && <StatementDialog title="Add event" close={() => setAdding(false)}>{(dismiss) =>
@@ -61,10 +64,10 @@ export default function StatementAllocation({ statement, change, edit, eventId, 
   </div>
 }
 
-function Worksheet({ event, statement, change, edit, back, openLedger }: {
-  event: Event; statement: Statement; change: Change; edit: boolean; back: () => void; openLedger: (id?: string) => void
+function Worksheet({ event, statement, change, edit, back, openLedger, startAdding }: {
+  event: Event; statement: Statement; change: Change; edit: boolean; back: () => void; openLedger: (id?: string) => void; startAdding: boolean
 }) {
-  const [adding, setAdding] = useState(false)
+  const [adding, setAdding] = useState(startAdding && edit)
   const [editing, setEditing] = useState<Plan>()
   const totals = finance(statement, event.id)
   const allotted = itemAllocation(event)
@@ -75,6 +78,21 @@ function Worksheet({ event, statement, change, edit, back, openLedger }: {
   const editEvent = (update: (event: Event) => Event) => change((current) => ({
     ...current, events: current.events.map((candidate) => candidate.id === event.id ? update(candidate) : candidate),
   }))
+  const [viewing, setViewing] = useState('')
+  const paid = (entry: Line['actuals'][number]['entry']) => entry.status === 'Paid' || settledIds.has(entry.id)
+  const rows = lines.map((line) => {
+    const { plan, actuals } = line
+    const allocated = plan && !plan.cancelled ? plan.quantity * plan.price : 0
+    let spent = 0
+    let toPay = 0
+    for (const { entry, item } of actuals) {
+      if (paid(entry)) spent += item.quantity * item.price
+      else toPay += item.quantity * item.price
+    }
+    return { ...line, id: plan?.id ?? actuals[0].entry.id + '-' + actuals[0].index, name: plan?.name ?? actuals[0].item.name,
+      allocated, spent, toPay, available: allocated - spent - toPay }
+  })
+  const shown = rows.find(({ id }) => id === viewing)
 
   return <div className="grid gap-4">
     <div className="demo-actions">
@@ -97,22 +115,15 @@ function Worksheet({ event, statement, change, edit, back, openLedger }: {
       </p>
     </section>
     <Sheet title={event.name + ' allocation breakdown'} columns={['Allotted Item', 'Category', 'Allocated', 'Spent', 'To Pay', 'Available', 'Actions']}
-      rows={lines.map(({ plan, actuals }) => {
-        const allocated = plan && !plan.cancelled ? plan.quantity * plan.price : 0
-        let spent = 0
-        let toPay = 0
-        for (const { entry, item } of actuals) {
-          const total = item.quantity * item.price
-          if (entry.status === 'Paid' || settledIds.has(entry.id)) spent += total
-          else toPay += total
-        }
-        const available = allocated - spent - toPay
+      phone={['Allotted Item', 'Available']}
+      rows={rows.map(({ id, plan, actuals, name, allocated, spent, toPay, available }) => {
         const transactionIds = new Set(actuals.map(({ entry }) => entry.id))
-        return { id: plan?.id ?? actuals[0].entry.id + '-' + actuals[0].index, cells: [
-          <>{plan?.name ?? actuals[0].item.name}{plan?.cancelled && <> · Cancelled</>}{!plan && <> · Unplanned</>}</>,
+        return { id, open: () => setViewing(id), cells: [
+          <button key="name" type="button" className="demo-link" aria-haspopup="dialog" title="Show items bought under this allotted item"
+            onClick={() => setViewing(id)}>{name}{plan?.cancelled && <> · Cancelled</>}{!plan && <> · Unplanned</>}</button>,
           plan?.category ?? actuals[0].entry.category,
-          money(allocated), money(spent), money(toPay), <span className={available < 0 ? 'demo-error' : undefined}>{money(available)}</span>,
-          <div className="demo-actions">
+          money(allocated), money(spent), money(toPay), <span key="available" className={available < 0 ? 'demo-error' : undefined}>{money(available)}</span>,
+          <div key="actions" className="demo-actions">
             {[...transactionIds].map((id) => <AllocationIcon icon="↗" label={'Open Ledger transaction ' + id.slice(0, 8)} key={id}
               onClick={() => openLedger(id)} />)}
             {edit && plan && !plan.cancelled && <>
@@ -124,6 +135,37 @@ function Worksheet({ event, statement, change, edit, back, openLedger }: {
           </div>,
         ] }
       })} />
+    {shown && <StatementDialog title={shown.name + (shown.plan ? ' · items bought' : ' · unplanned purchase')} close={() => setViewing('')}>{() =>
+      <div className="grid gap-4">
+        <dl className="demo-ledger-summary">
+          <div><dt>Allocated</dt><dd>{money(shown.allocated)}</dd></div>
+          <div><dt>Spent</dt><dd>{money(shown.spent)}</dd></div>
+          <div><dt>To Pay</dt><dd>{money(shown.toPay)}</dd></div>
+          <div><dt>Available</dt><dd className={shown.available < 0 ? 'demo-error' : undefined}>{money(shown.available)}</dd></div>
+        </dl>
+        {shown.actuals.length ? <Sheet title={'Items bought under ' + shown.name}
+          columns={['Date', 'Item', 'Quantity', 'Unit Price', 'Total', 'Status', 'Receipts', 'Ledger']}
+          rows={shown.actuals.map(({ entry, item, index }) => ({ id: entry.id + '-' + index, cells: [
+            entry.day, item.name, item.quantity, money(item.price), money(item.quantity * item.price),
+            paid(entry) ? (entry.status === 'Paid' ? 'Paid' : 'Settled') : entry.status,
+            <div key="receipts" className="grid gap-1">{entry.receipts?.map((receipt, n) => receipt.items.includes(index) &&
+              <ReceiptButton key={receipt.id} file={receipt.file} label={receiptLabel(receipt, n)} />) ?? '—'}</div>,
+            <button key="open" type="button" className="demo-link" onClick={() => openLedger(entry.id)}>Open</button>,
+          ] }))} />
+          : <p>No items bought under this allotted item yet. When adding an expense for {event.name}, choose
+            {' '}<strong>{shown.name}</strong> in the item's <strong>Allotted item</strong> dropdown.</p>}
+        {edit && shown.plan && !shown.plan.cancelled && (() => {
+          const plan = shown.plan
+          return <div className="demo-actions">
+            <button type="button" onClick={() => { setViewing(''); setEditing(plan); setAdding(true) }}>Edit allotted item</button>
+            <button type="button" className="demo-link" onClick={() => {
+              setViewing('')
+              editEvent((current) => ({ ...current, plans: current.plans.map((row) => row.id === plan.id ? { ...row, cancelled: true } : row) }))
+            }}>Cancel item</button>
+          </div>
+        })()}
+      </div>
+    }</StatementDialog>}
     {edit && adding && <PlanDialog event={event} editing={editing}
       remaining={unassigned === null ? null : unassigned + (editing ? editing.quantity * editing.price : 0)}
       lockCategory={Boolean(editing && lines.find((line) => line.plan?.id === editing.id)?.actuals.length)}

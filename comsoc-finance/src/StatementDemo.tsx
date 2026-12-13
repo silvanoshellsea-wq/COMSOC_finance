@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import type { FormEvent } from 'react'
+import type { FormEvent, ReactNode } from 'react'
 import { api, money, passwordFields } from './api'
 import { downloadCsv } from './csv'
 import type { User } from './api'
 import StatementAllocation from './StatementAllocation'
 import StatementDialog from './StatementDialog'
-import StatementLedger, { ReceiptItems, ReceiptPreview, Sheet, today, value } from './StatementLedger'
+import StatementLedger, { ReceiptItems, ReceiptPreview, Sheet, receiptLabel, receiptNames, today, value } from './StatementLedger'
 import type { Change } from './StatementLedger'
-import { accounts, amount, finance, ledger, movements, parseMoney, postEntry } from './statementModel'
+import { accounts, amount, finance, ledger, movements, parseMoney, postEntry, stampCreator } from './statementModel'
 import { useStatements } from './useStatements'
 import ThemePicker from './ThemePicker'
 import { databaseReceiptLimit, localReceiptLimit } from './receiptImage'
@@ -30,22 +30,14 @@ export default function StatementDemo({ user, onLogout, receiptUploads, database
   const [eventId, setEventId] = useState('')
   const [entryId, setEntryId] = useState('')
   const [ledgerEvent, setLedgerEvent] = useState('')
-  const [menu, setMenu] = useState(false)
   const [accountSettings, setAccountSettings] = useState(false)
-  const menuToggle = useRef<HTMLButtonElement>(null)
-  const menuClose = useRef<HTMLButtonElement>(null)
-  useEffect(() => {
-    if (menu) menuClose.current?.focus()
-  }, [menu])
-  function closeMenu() {
-    setMenu(false)
-    menuToggle.current?.focus()
-  }
+  const [more, setMore] = useState(false)
+  // Changes when the phone's + button asks the Ledger to open Add transaction.
+  const [quickAdd, setQuickAdd] = useState(0)
   const statement = statements.find(({ id }) => id === selected)
-  const treasurer = user.role === 'treasurer'
   const ready = !loading && !storageError
-  const editable = treasurer && ready && !statement?.archived
-  const change: Change = (update) => updateStatement(selected, (current) => current && update(current))
+  const editable = ready && !statement?.archived
+  const change: Change = (update) => updateStatement(selected, (current) => current && stampCreator(update(current), current, user.id))
   useEffect(() => {
     if (!pending && !storageError) return
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
@@ -61,7 +53,7 @@ export default function StatementDemo({ user, onLogout, receiptUploads, database
   const navigate = (next: Page) => {
     go(next)
     if (next === 'Financial Workspaces') select('')
-    setMenu(false)
+    setQuickAdd(0)
     setEventId('')
     setEntryId('')
     setLedgerEvent('')
@@ -78,79 +70,88 @@ export default function StatementDemo({ user, onLogout, receiptUploads, database
       <button className="demo-link" disabled={Boolean(pending)} onClick={() => void reload()}>Reload saved statements</button>
     </div>}</>
 
+  const account = <AccountMenu user={user} logout={logout} openSettings={() => setAccountSettings(true)} />
+  const settings = accountSettings && <StatementDialog title="Account settings" close={() => setAccountSettings(false)}>{() => <div className="grid gap-3">
+    <RecordForm key={user.display_name} title="Profile" resource="profile" label="Save profile"
+      fields={[{ key: 'displayName', label: 'Display name', defaultValue: user.display_name, autoComplete: 'name' }]}
+      onSaved={() => { void reloadSession() }} />
+    <RecordForm title="Change password" resource="password" label="Change password and sign out"
+      prepare={(data) => passwordFields(data, browserPasswordDerivation, { currentPassword: user.username, newPassword: user.username })}
+      fields={[
+        { key: 'currentPassword', label: 'Current password', type: 'password', autoComplete: 'current-password' },
+        { key: 'newPassword', label: 'New password (at least 12 characters)', type: 'password', autoComplete: 'new-password' },
+      ]} onSaved={() => { void reloadSession() }} />
+    </div>
+  }</StatementDialog>
+
   if (!statement) return <div className="statement-demo demo-chooser">
-    <header className="demo-chooser-bar">
-      <span className="demo-brand"><span className="demo-brand-mark" aria-hidden="true">C</span>COMSOC Finance</span>
-      <div className="demo-chooser-signout">{logout}</div>
+    <header className="demo-band">
+      <div className="demo-band-top">
+        <span className="demo-band-home"><span className="demo-brand-mark" aria-hidden="true">C</span>COMSOC Finance</span>
+        {account}
+      </div>
     </header>
     <main className="demo-chooser-content">
-      <div className="demo-chooser-preferences"><ThemePicker /></div>
       {status}
       {loading && <p role="status">Loading saved statements…</p>}
       <Workspaces statements={statements}
         change={(id, update) => updateStatement(id, (current) => current && update(current))}
-        edit={treasurer && ready} open={(id) => { selectStatement(id); navigate('Dashboard') }}
+        edit={ready} open={(id) => { selectStatement(id); navigate('Dashboard') }}
         create={(row) => updateStatement(row.id, () => row)}
         remove={(id) => updateStatement(id, () => undefined)} />
     </main>
+    {settings}
   </div>
 
-  return <div className="statement-demo">
-    <aside className="demo-navigation" onKeyDown={(event) => {
-      if (menu && event.key === 'Escape') closeMenu()
-    }}>
-      <div className="demo-sidebar-header">
-        <button className="demo-brand" title="Return to Financial Workspaces" onClick={() => navigate('Financial Workspaces')}>
-          <span className="demo-brand-mark" aria-hidden="true">C</span><span>COMSOC Finance</span>
+  const balances = finance(statement).balances
+  // What the floating + does on each page; pages without one add action get no button.
+  const fabLabel = { Dashboard: 'Add transaction', 'General Ledger': 'Add transaction', 'Cash & GCash': 'Add funds or adjust balance',
+    'Final Allocation': eventId ? 'Add allotted item' : 'Add event' }[page as string]
+  const pageButton = (name: Page, className?: string) => <button key={name} type="button" className={className}
+    aria-label={tabLabels[name] ?? name} data-label={tabLabels[name] ?? name} aria-current={page === name ? 'page' : undefined}
+    onClick={() => { setMore(false); navigate(name) }}>
+    <Icon name={name} /><span>{tabLabels[name] ?? name}</span>
+  </button>
+  return <div className="statement-demo demo-shell">
+    <nav className="demo-rail" aria-label="Statement pages">
+      <button type="button" className="demo-rail-home" aria-label="All statements" data-label="All statements"
+        onClick={() => navigate('Financial Workspaces')}><span className="demo-brand-mark" aria-hidden="true">C</span></button>
+      {pages.map((name) => pageButton(name))}
+    </nav>
+    <div className="demo-main">
+    <header className="demo-band">
+      <div className="demo-band-top">
+        <button type="button" className="demo-band-home" onClick={() => navigate('Financial Workspaces')}>
+          <span className="demo-brand-mark" aria-hidden="true">C</span><span aria-hidden="true">←</span> All statements
         </button>
-        <span className="demo-mobile-brand"><span className="demo-brand-mark" aria-hidden="true">C</span>COMSOC Finance</span>
-        <button className="demo-mobile-menu" ref={menuToggle} aria-label="Open menu" title="Open menu" aria-expanded={menu} aria-controls="statement-menu" onClick={() => setMenu(!menu)}>
-          <span className={menu ? 'demo-menu-icon is-open' : 'demo-menu-icon'} aria-hidden="true" />
-        </button>
+        {account}
       </div>
-      {menu && <button className="demo-menu-backdrop" tabIndex={-1} aria-label="Dismiss menu" onClick={closeMenu} />}
-      <div id="statement-menu" className={menu ? 'demo-menu is-open' : 'demo-menu'}>
-        <div className="demo-drawer-heading">
-          <strong>COMSOC Finance</strong>
-          <button type="button" className="demo-icon" ref={menuClose} aria-label="Close menu" onClick={closeMenu}>×</button>
+      <div className="demo-band-main">
+        <div className="demo-band-title">
+          <h1>{statement.name}</h1>
+          <p>{statement.year}{statement.archived && <span className="demo-band-flag">Archived</span>}</p>
         </div>
-        <nav aria-label="Statement pages">
-          {pages.map((name) => <button key={name} aria-current={page === name ? 'page' : undefined}
-            onClick={() => navigate(name)}>{name}</button>)}
-        </nav>
-        <button type="button" className="demo-sidebar-return demo-mobile-return" onClick={() => navigate('Financial Workspaces')}>
-          <span aria-hidden="true">←</span> Back to Financial Workspaces
-        </button>
-        <div className="demo-sidebar-account">
-          <span className="demo-sidebar-avatar" aria-hidden="true">{user.display_name.trim().slice(0, 1).toUpperCase() || '?'}</span>
-          <div className="demo-sidebar-identity"><strong>{user.display_name}</strong>
-            {user.display_name.toLowerCase() !== user.role && <span>{user.role}</span>}</div>
-          <ThemePicker />
-          <button onClick={() => { closeMenu(); setAccountSettings(true) }}>Account settings</button>
-          {logout}
-        </div>
+        <dl className="demo-band-balances">
+          {accounts.map((name) => <div key={name}><dt>{name}</dt><dd>{money(balances[name])}</dd></div>)}
+        </dl>
       </div>
-    </aside>
+    </header>
     <main className="demo-content">
-      <header className="demo-top demo-top-with-back">
-        <button type="button" className="demo-icon demo-workspace-back" aria-label="Back to Financial Workspaces"
-          title="Back to Financial Workspaces" onClick={() => navigate('Financial Workspaces')}>←</button>
-        <div><div className="demo-tag">{statement.name}</div><h1>{page}</h1></div>
-      </header>
+      <h2 className="sr-only">{page}</h2>
       {status}
-      {statement.archived && <p className="demo-notice">This statement is archived. Reopen it in Financial Workspaces to make changes.</p>}
+      {statement.archived && <p className="demo-notice">This statement is archived. Reopen it from All statements to make changes.</p>}
       <div key={page} className="demo-page-content">
-      {page === 'General Ledger' && <StatementLedger key={[selected, user.role, ledgerEvent, entryId].join(':')} statement={statement} change={change}
-        edit={editable} auditor={ready && !treasurer && !statement.archived} receiptUploads={receiptUploads}
+      {page === 'General Ledger' && <StatementLedger key={[selected, user.role, ledgerEvent, entryId, quickAdd].join(':')} statement={statement} change={change}
+        edit={editable} user={user} receiptUploads={receiptUploads}
         saving={Boolean(pending)}
         receiptLimit={databaseReceipts ? databaseReceiptLimit : localReceiptLimit}
-        initial={entryId} eventFilter={ledgerEvent} />}
-      {page === 'Final Allocation' && <StatementAllocation key={selected} statement={statement} change={change}
+        initial={entryId} eventFilter={ledgerEvent} startAdding={quickAdd > 0} />}
+      {page === 'Final Allocation' && <StatementAllocation key={selected + ':' + quickAdd} startAdding={quickAdd > 0} statement={statement} change={change}
         edit={editable} eventId={eventId} openEvent={(id) => { setEventId(id); window.scrollTo(0, 0) }}
         openLedger={(event, entry) => { navigate('General Ledger'); setLedgerEvent(event); setEntryId(entry ?? '') }} />}
       {page === 'Dashboard' && <Dashboard statement={statement} openLedger={() => navigate('General Ledger')}
         openAllocation={() => navigate('Final Allocation')} />}
-      {page === 'Cash & GCash' && <Cash statement={statement} change={change} edit={editable} recordedBy={user.display_name}
+      {page === 'Cash & GCash' && <Cash key={quickAdd} startAdding={quickAdd > 0} statement={statement} change={change} edit={editable} recordedBy={user.display_name}
         openEntry={(id) => { navigate('General Ledger'); setEntryId(id) }} />}
       {page === 'Receipts' && (receiptUploads
         ? <EventReceipts statement={statement} openEntry={(id) => { navigate('General Ledger'); setEntryId(id) }} />
@@ -161,18 +162,67 @@ export default function StatementDemo({ user, onLogout, receiptUploads, database
         openEvent={(id) => { navigate('Final Allocation'); setEventId(id) }} />}
       </div>
     </main>
-    {accountSettings && <StatementDialog title="Account settings" close={() => setAccountSettings(false)}>{() => <div className="grid gap-3">
-      <RecordForm title="Profile" resource="profile" fields={[{ key: 'displayName', label: 'Display name' }]}
-        onSaved={() => { void reloadSession() }} />
-      <RecordForm title="Change password" resource="password" label="Change password and sign out"
-        prepare={(data) => passwordFields(data, browserPasswordDerivation, { currentPassword: user.username, newPassword: user.username })}
-        fields={[
-          { key: 'currentPassword', label: 'Current password', type: 'password', autoComplete: 'current-password' },
-          { key: 'newPassword', label: 'New password (at least 12 characters)', type: 'password', autoComplete: 'new-password' },
-        ]} onSaved={() => { void reloadSession() }} />
-      </div>
-    }</StatementDialog>}
+    </div>
+    {editable && !more && fabLabel && <button type="button" className="demo-fab" aria-label={fabLabel} title={fabLabel} onClick={() => {
+      if (page === 'Dashboard') navigate('General Ledger')
+      setQuickAdd(Date.now())
+    }}><Icon name="Add" /></button>}
+    {more && <button type="button" className="demo-more-backdrop" tabIndex={-1} aria-label="Close more pages" onClick={() => setMore(false)} />}
+    <nav className="demo-bottom" aria-label="Statement pages">
+      {phonePages.map((name) => pageButton(name))}
+      <button type="button" aria-expanded={more} aria-controls="demo-more-pages" aria-label="More pages"
+        className={morePages.includes(page as typeof morePages[number]) ? 'is-current' : undefined} onClick={() => setMore(!more)}>
+        <Icon name="More" /><span>More</span>
+      </button>
+      {more && <div id="demo-more-pages" className="demo-more" onKeyDown={(event) => { if (event.key === 'Escape') setMore(false) }}>
+        {morePages.map((name) => pageButton(name))}
+      </div>}
+    </nav>
+    {settings}
   </div>
+}
+
+const tabLabels: Partial<Record<Page, string>> = { 'General Ledger': 'Ledger', 'Final Allocation': 'Allocation', 'Cash & GCash': 'Cash', 'Usage & Limits': 'Storage' }
+const phonePages = ['Dashboard', 'General Ledger', 'Final Allocation', 'Cash & GCash'] as const
+const morePages = ['Receipts', 'Reconciliation', 'Reports', 'Usage & Limits'] as const
+
+const iconPaths: Record<string, string> = {
+  Dashboard: 'M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z',
+  'General Ledger': 'M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01',
+  'Final Allocation': 'M12 3a9 9 0 1 0 9 9h-9zM15 3.5A9 9 0 0 1 20.5 9H15z',
+  'Cash & GCash': 'M3 8h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 8l12-4v4M16 14h1',
+  Receipts: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6M9 16h3',
+  Reconciliation: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM8 12.5l2.5 2.5L16 9.5',
+  Reports: 'M4 20V11M10 20V5M16 20v-6M21 20H3',
+  'Usage & Limits': 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
+  More: 'M5 12h.01M12 12h.01M19 12h.01',
+  Add: 'M12 5v14M5 12h14',
+}
+
+function Icon({ name }: { name: string }) {
+  return <svg className="demo-icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={name === 'More' ? 3 : 1.8}
+    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={iconPaths[name]} /></svg>
+}
+
+function AccountMenu({ user, logout, openSettings }: { user: User; logout: ReactNode; openSettings: () => void }) {
+  const menu = useRef<HTMLDetailsElement>(null)
+  const close = () => { if (menu.current) menu.current.open = false }
+  return <details ref={menu} className="demo-account" onBlur={(event) => {
+    if (!event.currentTarget.contains(event.relatedTarget)) close()
+  }} onKeyDown={(event) => {
+    if (event.key === 'Escape' && menu.current?.open) { close(); menu.current.querySelector('summary')?.focus() }
+  }}>
+    <summary aria-label={'Account menu, signed in as ' + user.display_name}>
+      <span className="demo-avatar" aria-hidden="true">{user.display_name.trim().slice(0, 1).toUpperCase() || '?'}</span>
+      <span className="demo-account-name">{user.display_name}</span>
+    </summary>
+    <div className="demo-account-menu">
+      <p><strong>{user.display_name}</strong><span>{user.role === 'treasurer' ? 'Treasurer' : 'Auditor'}</span></p>
+      <ThemePicker />
+      <button type="button" onClick={() => { close(); openSettings() }}>Account settings</button>
+      {logout}
+    </div>
+  </details>
 }
 
 type ReceiptMetrics = { enabled: boolean; bytesUsed: number; fileCount: number; storageLimit: number; fileLimit: number }
@@ -204,7 +254,7 @@ function ReceiptUsage() {
         <progress aria-label="D1 receipt storage used" value={metrics.bytesUsed} max={metrics.storageLimit} />
         <p>{mb(metrics.storageLimit - metrics.bytesUsed)} available · {mb(metrics.fileLimit)} per file</p>
         {metrics.bytesUsed >= metrics.storageLimit * .8 && <p className="demo-error" role="status">Receipt storage is nearing its cap.</p>}
-        <p className="text-sm">This counts receipt files stored in D1, including files retained with deleted statements.</p>
+        <p className="text-sm">This counts receipt files stored in D1, Deleting a statement frees its receipt files.</p>
       </>}
     <p className="text-sm">For account-wide request counts, database usage, and billing, check
       {' '}<a className="underline" href="https://dash.cloudflare.com/" target="_blank" rel="noreferrer">Cloudflare’s dashboard</a>.</p>
@@ -245,7 +295,7 @@ function exportStatement(statement: Statement) {
       return [
         entry.day, entry.id, events.get(entry.eventId) ?? '', entry.category, entry.items.map(({ name, quantity }) => quantity + ' × ' + name).join(' / '),
         entry.reverses ? 'Reversal of ' + entry.reverses : entry.kind, entry.status, entry.person, php(amount(entry)),
-        php(delta.Cash), php(delta.GCash), php(balances.Cash), php(balances.GCash), entry.receipt?.name ?? '', entry.notes,
+        php(delta.Cash), php(delta.GCash), php(balances.Cash), php(balances.GCash), receiptNames(entry), entry.notes,
       ]
     }),
     [],
@@ -258,29 +308,30 @@ function exportStatement(statement: Statement) {
 function EventReceipts({ statement, openEntry }: { statement: Statement; openEntry: (id: string) => void }) {
   const [selectedGroup, setSelectedGroup] = useState<string | null>(null)
   const [selectedReceipt, setSelectedReceipt] = useState('')
-  const receipts = statement.entries.flatMap((entry) => entry.receipt ? [{ entry, file: entry.receipt }] : [])
+  const receipts = statement.entries.flatMap((entry) => (entry.receipts ?? []).map((receipt, index) =>
+    ({ entry, receipt, file: receipt.file, label: receiptLabel(receipt, index) })))
   const groups = statement.events.map(({ id, name }) => ({
     id, name, receipts: receipts.filter(({ entry }) => entry.eventId === id),
-    missing: statement.entries.filter((entry) => entry.eventId === id && !entry.receipt && !entry.reverses),
+    missing: statement.entries.filter((entry) => entry.eventId === id && !entry.receipts?.length && !entry.reverses),
   }))
   const unassigned = receipts.filter(({ entry }) => !statement.events.some(({ id }) => id === entry.eventId))
-  const unassignedMissing = statement.entries.filter((entry) => !entry.receipt && !entry.reverses &&
+  const unassignedMissing = statement.entries.filter((entry) => !entry.receipts?.length && !entry.reverses &&
     !statement.events.some(({ id }) => id === entry.eventId))
   if (unassigned.length || unassignedMissing.length) groups.push({
     id: '', name: 'No event assigned',
     receipts: unassigned, missing: unassignedMissing,
   })
   const group = groups.find(({ id }) => id === selectedGroup)
-  const receipt = group?.receipts.find(({ entry }) => entry.id === selectedReceipt)
+  const receipt = group?.receipts.find(({ receipt }) => receipt.id === selectedReceipt)
 
   if (receipt) return <section className="demo-panel grid gap-3">
     <div className="demo-actions">
       <button className="demo-icon" title="Back to event receipts" aria-label="Back to event receipts" onClick={() => setSelectedReceipt('')}>←</button>
       <h2>{group?.name}</h2>
     </div>
-    <ReceiptPreview key={receipt.entry.id} file={receipt.file} />
+    <ReceiptPreview key={receipt.receipt.id} file={receipt.file} />
     <h3 className="font-semibold">Items linked to receipt</h3>
-    <ReceiptItems entry={receipt.entry} />
+    <ReceiptItems entry={receipt.entry} receipt={receipt.receipt} />
     <button className="demo-link" onClick={() => openEntry(receipt.entry.id)}>Open Ledger transaction</button>
   </section>
 
@@ -290,14 +341,14 @@ function EventReceipts({ statement, openEntry }: { statement: Statement; openEnt
       <h2 className="font-semibold">{group.name}</h2>
     </div>
     <Sheet title={group.name + ' receipts'} columns={['Receipt', 'Transaction date', 'Person in charge']}
-      rows={group.receipts.map(({ entry, file }) => ({ id: entry.id, cells: [
-        <button className="demo-link" onClick={() => setSelectedReceipt(entry.id)}>{file.name}</button>, entry.day, entry.person,
+      rows={group.receipts.map(({ entry, receipt, label }) => ({ id: receipt.id, open: () => setSelectedReceipt(receipt.id), cells: [
+        <button key="file" className="demo-link" onClick={() => setSelectedReceipt(receipt.id)}>{label}</button>, entry.day, entry.person,
       ] }))} />
     {!statement.archived && group.missing.length > 0 && <>
       <h3 className="font-semibold">Transactions without receipts</h3>
       <Sheet title="Transactions without receipts" columns={['Date', 'Items', 'Receipt']}
-        rows={group.missing.map((entry) => ({ id: entry.id, cells: [entry.day, entry.items.map((item) => item.name).join(' / '),
-          <button className="demo-link" onClick={() => openEntry(entry.id)}>Add receipt</button>,
+        rows={group.missing.map((entry) => ({ id: entry.id, open: () => openEntry(entry.id), cells: [entry.day, entry.items.map((item) => item.name).join(' / '),
+          <button key="add" className="demo-link" onClick={() => openEntry(entry.id)}>Add receipt</button>,
         ] }))} />
     </>}
   </section>
@@ -470,20 +521,20 @@ function Dashboard({ statement, openLedger, openAllocation }: {
   </div>
 }
 
-function Cash({ statement, change, edit, recordedBy, openEntry }: {
-  statement: Statement; change: Change; edit: boolean; recordedBy: string; openEntry: (id: string) => void
+function Cash({ statement, change, edit, recordedBy, openEntry, startAdding = false }: {
+  statement: Statement; change: Change; edit: boolean; recordedBy: string; openEntry: (id: string) => void; startAdding?: boolean
 }) {
   const [accountFilter, setAccountFilter] = useState<Account | ''>('')
-  const [adding, setAdding] = useState(false)
+  const [adding, setAdding] = useState(startAdding && edit)
   const totals = finance(statement)
   const history = ledger(statement).reverse().flatMap(({ entry, balances }) => {
     const delta = movements(entry)
     return accounts.filter((account) => delta[account] !== 0 && (!accountFilter || accountFilter === account)).map((account) => ({
       id: entry.id + '-' + account,
-      entry, account, movement: delta[account], balance: balances[account],
+      entry, account, movement: delta[account], balance: balances[account], open: () => openEntry(entry.id),
       cells: [
         entry.day,
-        <button className="demo-link" onClick={() => openEntry(entry.id)}>{entry.items.map(({ name }) => name).join(' / ')}</button>,
+        <button key="entry" className="demo-link" onClick={() => openEntry(entry.id)}>{entry.items.map(({ name }) => name).join(' / ')}</button>,
         entry.reverses ? 'Reversal' : entry.kind,
         account,
         delta[account] > 0 ? money(delta[account]) : '—',
@@ -493,7 +544,7 @@ function Cash({ statement, change, edit, recordedBy, openEntry }: {
     }))
   })
   return <div className="grid gap-4">
-    {edit && <div className="demo-actions">
+    {edit && <div className="demo-actions demo-phone-hide">
       <button type="button" className="demo-primary demo-icon" aria-haspopup="dialog" aria-label="Add funds or adjust balance"
         title="Add funds or adjust balance" onClick={() => setAdding(true)}><span aria-hidden="true">+</span></button>
     </div>}

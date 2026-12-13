@@ -3,7 +3,7 @@ import { api } from './api'
 import type { Entry, Statement } from './statementModel'
 
 type StoredStatement = Omit<Statement, 'entries'> & {
-  entries: (Omit<Entry, 'receipt'> & { receipt?: { name: string; type: string } })[]
+  entries: (Omit<Entry, 'receipts'> & { receipts?: { id: string; name: string; type: string; items: number[]; number?: string }[] })[]
 }
 
 export function useStatements() {
@@ -23,10 +23,12 @@ export function useStatements() {
       const rows = await api<{ revision: number; statement: StoredStatement }[]>('statements')
       const results = rows.map(({ statement }) => ({
         ...statement,
-        entries: statement.entries.map(({ receipt, ...entry }) => {
-          if (!receipt) return entry
-          return { ...entry, receipt: { ...receipt, url: '/api/statements/' + statement.id + '/' + entry.id } }
-        }),
+        entries: statement.entries.map(({ receipts, ...entry }) => ({
+          ...entry,
+          receipts: receipts?.map(({ id, name, type, items, number }) => ({
+            id, items, number, file: { name, type, url: '/api/statements/' + statement.id + '/' + entry.id + '/' + id },
+          })),
+        })),
       }))
       if (signal?.aborted) return
       versions.current = new Map(rows.map(({ revision, statement }) => [statement.id, revision]))
@@ -66,13 +68,16 @@ export function useStatements() {
       if (next) {
         form.set('statement', JSON.stringify({
           ...next,
-          entries: next.entries.map(({ receipt, ...entry }) => {
-            if (receipt instanceof File && !uploaded.current.has(receipt)) {
-              form.set('receipt:' + entry.id, receipt)
-              files.push(receipt)
-            }
-            return entry
-          }),
+          entries: next.entries.map(({ receipts, ...entry }) => ({
+            ...entry,
+            receipts: receipts?.map(({ id: receiptId, file, items, number }) => {
+              if (file instanceof File && !uploaded.current.has(file)) {
+                form.set('receipt:' + entry.id + ':' + receiptId, file)
+                files.push(file)
+              }
+              return { id: receiptId, items, number }
+            }),
+          })),
         }))
       } else form.set('delete', 'yes')
       const result = await api<{ revision: number }>('statements/' + id, form)

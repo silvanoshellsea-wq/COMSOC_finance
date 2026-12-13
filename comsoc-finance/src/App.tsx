@@ -50,13 +50,19 @@ export default function App() {
         </RecordForm>
       ) : session ? (
         <RecordForm key="login" title="Sign in" resource="login" label="Sign in"
-          prepare={(data) => passwordFields(data, session.browserPasswordDerivation, { password: String(data.get('username') ?? '') })} onSaved={() => {
+          prepare={(data) => {
+            // The server lowercases usernames, and the browser-side derivation must use the same spelling.
+            data.set('username', String(data.get('username') ?? '').trim().toLowerCase())
+            return passwordFields(data, session.browserPasswordDerivation, { password: String(data.get('username')) })
+          }} onSaved={() => {
           window.history.replaceState(null, '', '/')
           void reload()
         }} fields={[
-          { key: 'username', label: 'Username', options: [{ value: 'treasurer', label: 'Treasurer' }, { value: 'auditor', label: 'Auditor' }] },
+          { key: 'username', label: 'Username (treasurer or auditor)', autoComplete: 'username' },
           { key: 'password', label: 'Password', type: 'password', autoComplete: 'current-password' },
-        ]} />
+        ]}>
+          <label className="flex items-center gap-2 sm:col-span-2"><input type="checkbox" name="remember" /> Keep me signed in for 30 days</label>
+        </RecordForm>
       ) : !error && <p role="status">Connecting to the local application…</p>}
     </main>
   )
