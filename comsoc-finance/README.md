@@ -1,6 +1,6 @@
 ﻿# COMSOC Financial Management
 
-React and Tailwind render the finance workspace. The Cloudflare Worker validates requests and enforces Treasurer and Auditor permissions. Local D1 stores financial records, and local R2 stores receipt files.
+React and Tailwind render the finance workspace. The Cloudflare Worker validates requests and enforces Treasurer and Auditor permissions. D1 stores the financial records and the receipt files.
 
 ## Start locally
 
@@ -20,27 +20,27 @@ npm.cmd run dev
 
 The dev server uses local storage. When working with actual records, keep the server on loopback. To back up the local database and receipts together, stop the server and copy the ignored `.wrangler/state` directory to a private location. Restore that copy only while the server is stopped. Keep backups and `.dev.vars` outside source control.
 
-After signing in, choose a saved workspace or use the plus button to create one. Each workspace saves its own Ledger, allocations, opening balances, and reconciliation data in D1. Receipt files are stored in private local R2. Wait for the saving indicator to clear before closing the app. If another tab changed the same statement, reload the saved version before entering further changes.
+After signing in, choose a saved workspace or use the plus button to create one. Each workspace saves its own Ledger, allocations, opening balances, and reconciliation data in D1. Receipt files are stored privately in D1, up to 1 MB each and 200 MB in total. Deleting a statement frees its receipt files. Wait for the saving indicator to clear before closing the app. If another tab changed the same statement, reload the saved version before entering further changes.
 
 The workspace chooser lists saved statements. Reports visualize cash flow and event budgets, and offer a consolidated CSV export.
 
 ## Workflows
 
-- Use **Ledger** to record income and direct expenses. Use **Cash & GCash** for account transfers and cash envelopes. Internal transfers affect account balances and leave revenue and expenses unchanged.
-- Use **Event Budgets** to create events, adjust allocations, and move allocations between events. **Final Allocation** reads the same records. Available budget equals approved allocation less paid expenses and outstanding commitments.
-- Use **Purchases** for itemized records. A paid purchase creates an expense. A purchase paid personally creates an outstanding reimbursement. Enter each full or partial settlement under **Reimbursements**. The expense and remaining obligation use that same record.
-- Use **Receipts** to attach files to a transaction or outstanding obligation. Receipts are private and go through the authenticated Worker. Images open in a new tab and PDFs download.
-- Use **Loans** to record principal and repayments separately from revenue and expenses. Use **Cash Reconciliation** to record a counted balance and its difference without changing the ledger.
-- In **Ledger**, the Treasurer can request verification and reverse direct transactions with a reason. The Auditor can verify or flag transactions. Event updates keep the previous values and reason.
-- Use **Financial Reports** for filtered tables, CSV exports that open in Excel, and browser print-to-PDF.
+- **Treasurer and Auditor** can both add and edit records. Only the Auditor can verify or flag a transaction, and never one they recorded. Each transaction's activity history and each cash count can be added to but not edited or removed.
+- **General Ledger** lists the newest entries first. Add income, expenses, transfers, loans, and adjustments. An expense can be paid, to pay, or to reimburse. Settle it later with **Record payment**. Reverse a paid transaction with a reason. Its amounts cannot be edited.
+- **Receipts:** attach up to 10 photos or PDFs to one transaction, and choose which items each one covers. Add more later from the transaction details. The **Receipts** page groups them by event.
+- **Final Allocation** holds each event's budget and its allotted items, such as Decorations under Paskuhan. When you add an expense for that event, pick the allotted item on each item row, and it is deducted under that line. Items you already entered can be linked from **Allotted items** in the transaction details. An item can only link to allotted items in its own category.
+- **Cash & GCash** shows account movements. Use it to record funds received or a balance correction. **Reconciliation** records a counted balance and its difference without changing the ledger.
+- **Reports** visualize cash flow and event budgets and offer a consolidated CSV export.
+- **Account settings** change your display name and password. On the sign-in page, type the username (`treasurer` or `auditor`) so the browser can save the password. Tick **Keep me signed in** to stay signed in for 30 days instead of 8 hours.
 
 ## Verify
 
-`npm.cmd test` builds the client and Worker, then runs integration tests against new, isolated D1 and R2 stores. The tests cover roles, transfers, budget allocation, partial reimbursement, overpayment rejection, reversals, loans, reconciliation, and private receipt access. Your local finance data is outside the test stores.
+`npm.cmd test` builds the client and Worker, then runs tests against new, isolated D1 and R2 stores. They cover sign-in and lockout, roles and verification, multiple receipts, allotted-item links, protected history and cash counts, storage limits, and the ledger math. Your local finance data is outside the test stores.
 
 ## Host without R2
 
-The production environment uses a separate hosted D1 database and disables receipt uploads. The regular local dev server still uses local D1 and R2.
+The production environment uses a separate hosted D1 database with no R2 bucket. Receipts are stored in D1, as they are locally.
 
 Sign in with `npx.cmd wrangler login`. Create the `comsoc-finance-hosted` D1 database on the intended account and set its ID in `env.production.d1_databases` in `wrangler.jsonc`. Apply the migrations to that database with `npx.cmd wrangler d1 migrations apply DB --env production --remote`. Use `npm.cmd run build:hosted` to check the production build and `npm.cmd run deploy` to publish it. Set a new `SETUP_KEY` as a Worker secret for the deployed Worker before creating its first Treasurer and Auditor accounts.
 

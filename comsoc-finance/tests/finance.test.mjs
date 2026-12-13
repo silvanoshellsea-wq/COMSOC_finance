@@ -45,7 +45,7 @@ test('hosted setup, login, and password changes use browser-derived credentials'
   }
 })
 
-test('roles, ledger, budgets, settlements, receipts and reconciliations share the same records', async () => {
+test('saved statements enforce roles, receipts, audit history and storage limits', async () => {
   const key = randomBytes(32).toString('hex')
   const password = randomBytes(24).toString('hex')
   const worker = new Miniflare(convertV4MiniflareOptions({
@@ -74,8 +74,9 @@ test('roles, ledger, budgets, settlements, receipts and reconciliations share th
       await db.batch(statements)
     }
 
-    async function call(route, { data, cookie, status = 200, origin = 'http://localhost' } = {}) {
+    async function call(route, { data, cookie, status = 200, origin = 'http://localhost', ip = '' } = {}) {
       const headers = { Origin: origin }
+      if (ip) headers['CF-Connecting-IP'] = ip
       if (cookie) headers.Cookie = cookie
       if (data && !(data instanceof FormData)) headers['Content-Type'] = 'application/json'
       const outgoing = new Request('http://localhost/api/' + route, {
@@ -103,7 +104,7 @@ test('roles, ledger, budgets, settlements, receipts and reconciliations share th
       return (await call(route, { cookie })).json()
     }
 
-    await call('accounts', { status: 401 })
+    await call('statements', { status: 401 })
     await post('setup', { key, treasurerPassword: password, auditorPassword: password })
     await post('setup', { key, treasurerPassword: password, auditorPassword: password }, undefined, 409)
     async function login(username) {
@@ -115,149 +116,108 @@ test('roles, ledger, budgets, settlements, receipts and reconciliations share th
     const treasurer = await login('treasurer')
     const auditor = await login('auditor')
     assert.equal((await read('session', auditor)).user.role, 'auditor')
-    await post('events', {}, auditor, 403)
-    await call('events', { data: {}, cookie: treasurer, origin: 'https://other.invalid', status: 403 })
-    const { id: event } = await post('events', {
-      name: 'Workshop', academic_year: '2026–2027', starts_on: '2026-11-22', ends_on: '2026-11-24',
-    }, treasurer)
-    await post('allocations', { event_id: event, category: 'Food', amount: '2000', reason: 'Approved' }, treasurer)
-    const { id: otherEvent } = await post('events', {
-      name: 'Second event', academic_year: '2026–2027', starts_on: '2026-11-22', ends_on: '2026-11-22',
-    }, treasurer)
-    await post('event-changes', { event_id: otherEvent, name: 'Second event updated', academic_year: '2026–2027',
-      starts_on: '2026-11-22', ends_on: '2026-11-22', reason: 'Updated name' }, treasurer)
-    assert.equal(JSON.parse((await read('event-history', auditor))[0].previous_values).name, 'Second event')
-    const transfer = { source_event: event, destination_event: otherEvent, category: 'Food', reason: 'Approved' }
-    await post('allocation-transfers', { ...transfer, amount: '2000.01' }, treasurer, 400)
-    await post('allocation-transfers', { ...transfer, amount: '20' }, treasurer)
-    await post('allocation-transfers', { ...transfer, source_event: otherEvent, destination_event: event, amount: '20' }, treasurer)
-    const planned = await post('obligations', {
-      kind: 'payment', description: 'Possible purchase', category: 'Food', event_id: event,
-      counterparty: 'Vendor', planned: 'yes', amount: '50',
-    }, treasurer)
-    assert.equal((await read('obligations', treasurer)).find((row) => row.id === planned.id).payment_status, 'planned')
-    assert.equal((await read('events', treasurer)).find((row) => row.id === event).available, 200000)
-    await post('obligation-status', { obligation_id: planned.id, status: 'active', reason: 'Approved' }, treasurer)
-    assert.equal((await read('events', treasurer)).find((row) => row.id === event).available, 195000)
-    await post('obligation-status', { obligation_id: planned.id, status: 'cancelled', reason: 'Reconsidered' }, treasurer)
+    await call('statements/' + crypto.randomUUID(), { data: new FormData(), cookie: treasurer, origin: 'https://other.invalid', status: 403 })
+
+    for (let attempt = 0; attempt < 11; attempt++) {
+      await call('login', { data: { username: 'treasurer', password: 'wrong password!' }, ip: '203.0.113.9', status: attempt < 10 ? 401 : 429 })
+    }
+    await call('login', { data: { username: 'treasurer', password }, ip: '203.0.113.9', status: 429 })
+    const remembered = await call('login', { data: { username: 'treasurer', password, remember: 'on' }, ip: '198.51.100.4' })
+    assert.match(remembered.headers.get('Set-Cookie'), /Max-Age=2592000/)
     const day = '2026-11-23'
-    const entry = { occurred_on: day, description: 'Test entry' }
-    await post('transactions', { ...entry, kind: 'income', amount: '10000', destination_account: 'cash' }, treasurer)
-    await post('transactions', { ...entry, kind: 'transfer', amount: '1000', source_account: 'cash', destination_account: 'gcash' }, treasurer)
-    await post('transactions', { ...entry, kind: 'transfer', amount: '1000', source_account: 'cash', destination_account: 'cash' }, treasurer, 400)
-    await post('purchases', {
-      purchased_on: day, description: 'Food', vendor: 'Test vendor', kind: 'reimbursement', counterparty: 'Officer',
-      category: 'Food', event_id: event, items: [{ name: 'Lunch', quantity: '13', price: '110' }],
-    }, treasurer)
-    const obligation = (await read('obligations', treasurer)).find((row) => row.kind === 'reimbursement')
-    assert.equal(obligation.amount, 143000)
-    assert.equal((await read('accounts', treasurer)).find(({ id }) => id === 'cash').balance, 900000)
-    assert.equal((await read('events', treasurer)).find((row) => row.id === event).available, 57000)
-
-    const payment = { ...entry, obligation_id: obligation.id, source_account: 'cash' }
-    const { id: transaction } = await post('transactions', { ...payment, amount: '297' }, treasurer)
-    await post('transactions', { ...payment, amount: '1133.01' }, treasurer, 400)
-    assert.equal((await read('events', treasurer)).find((row) => row.id === event).available, 57000)
-    assert.equal((await read('obligations', treasurer)).find((row) => row.id === obligation.id).outstanding, 113300)
-    await post('transactions', { ...payment, amount: '1133' }, treasurer)
-    assert.equal((await read('obligations', treasurer)).find((row) => row.id === obligation.id).outstanding, 0)
-    assert.equal((await read('events', treasurer)).find((row) => row.id === event).paid, 143000)
-
-    const { id: directExpense } = await post('transactions', {
-      ...entry, kind: 'expense', amount: '10', source_account: 'cash', event_id: event,
-    }, treasurer)
-    await post('reversals', { transaction_id: directExpense, occurred_on: day, notes: 'Duplicate' }, treasurer)
-    await post('reversals', { transaction_id: directExpense, occurred_on: day, notes: 'Again' }, treasurer, 400)
-    assert.equal((await read('events', treasurer)).find((row) => row.id === event).paid, 143000)
-
-    const { id: loan } = await post('loans', {
-      ...entry, kind: 'loan_received', account_id: 'cash', counterparty: 'Lender', amount: '200',
-    }, treasurer)
-    await post('loan-repayments', { ...entry, loan_id: loan, account_id: 'cash', amount: '200.01' }, treasurer, 400)
-    await post('loan-repayments', { ...entry, loan_id: loan, account_id: 'cash', amount: '200' }, treasurer)
-    assert.equal((await read('loans', treasurer)).find((row) => row.id === loan).outstanding, 0)
-    const { id: internalLoan } = await post('loans', {
-      ...entry, kind: 'internal_loan', account_id: 'cash', destination_account: 'gcash', amount: '25',
-    }, treasurer)
-    await post('loan-repayments', { ...entry, loan_id: internalLoan, amount: '25' }, treasurer)
-    assert.equal((await read('loans', treasurer)).find((row) => row.id === internalLoan).outstanding, 0)
-
-    const summary = await read('summary', auditor)
-    assert.equal(summary.received, 1000000)
-    assert.equal(summary.paid, 143000)
-    assert.equal(summary.balance, 857000)
-    await post('reconciliations', { account_id: 'cash', counted_on: day, actual: '7498' }, treasurer)
-    assert.equal((await read('reconciliations', auditor))[0].discrepancy, -7200)
-
-    await post('reviews', { transaction_id: transaction, status: 'verified', notes: 'Reviewed' }, treasurer, 403)
-    await post('reviews', { transaction_id: transaction, status: 'pending', notes: 'Ready for review' }, treasurer)
-    await post('reviews', { transaction_id: transaction, status: 'verified', notes: 'Reviewed' }, auditor)
-    assert.equal((await read('transactions', treasurer)).find(({ id }) => id === transaction).review_status, 'verified')
-    const upload = new FormData()
-    upload.set('transaction_id', transaction)
-    upload.set('receipt', new Blob(['%PDF-1.4\n'], { type: 'application/pdf' }), 'receipt.pdf')
-    const receipt = await post('receipts', upload, auditor)
-    await call('receipts/' + receipt.id, { status: 401 })
-    assert.equal(await (await call('receipts/' + receipt.id, { cookie: treasurer })).text(), '%PDF-1.4\n')
 
     const workspaceId = crypto.randomUUID()
     const workspaceEntryId = crypto.randomUUID()
+    const receiptId = crypto.randomUUID()
+    const eventId = crypto.randomUUID()
+    const planId = crypto.randomUUID()
     const workspace = {
       id: workspaceId, name: 'Saved statement', year: '2026–2027', description: '', archived: false,
-      opening: { Cash: 100000, GCash: 0 }, events: [], entries: [{
-        id: workspaceEntryId, day, eventId: '', category: '', kind: 'Expense', items: [
+      opening: { Cash: 100000, GCash: 0 },
+      events: [{ id: eventId, name: 'Paskuhan', budget: 100000, categories: ['Decorations'],
+        plans: [{ id: planId, category: 'Decorations', name: 'Decorations', quantity: 1, price: 50000, cancelled: false }] }],
+      entries: [{
+        id: workspaceEntryId, day, eventId, category: 'Decorations', kind: 'Expense', items: [
           { name: 'Paper', quantity: 1, price: 5000, account: 'Cash' },
           { name: 'Tape', quantity: 1, price: 2500, account: 'GCash' },
         ], account: 'Cash', status: 'Paid', person: 'Officer', notes: '',
       }],
     }
-    async function saveWorkspace(statement, revision, cookie, file = false, status = 200) {
+    async function saveWorkspace(statement, revision, cookie, files = [], status = 200) {
       const form = new FormData()
       form.set('revision', String(revision))
       form.set('statement', JSON.stringify(statement))
-      if (file) form.set('receipt:' + workspaceEntryId, new Blob(['%PDF-1.4\n'], { type: 'application/pdf' }), 'paper.pdf')
+      for (const [entry, receipt] of files) {
+        form.set('receipt:' + entry + ':' + receipt, new Blob(['%PDF-1.4\n'], { type: 'application/pdf' }), 'paper.pdf')
+      }
       return post('statements/' + statement.id, form, cookie, status)
     }
+    const entryWith = (statement, patch) => ({ ...statement, entries: [{ ...statement.entries[0], ...patch }, ...statement.entries.slice(1)] })
     await call('statements', { status: 401 })
     assert.deepEqual(await read('statements', treasurer), [])
-    await saveWorkspace(workspace, 0, auditor, false, 403)
     assert.equal((await saveWorkspace(workspace, 0, treasurer)).revision, 1)
-    const reviewed = { ...workspace, entries: [{ ...workspace.entries[0], review: 'Verified', receiptItemIndexes: [0] }] }
-    assert.equal((await saveWorkspace(reviewed, 1, auditor, true)).revision, 2)
+    const [{ statement: created }] = await read('statements', treasurer)
+    assert.equal(created.entries[0].createdBy, 'treasurer')
+
+    // Treasurer cannot verify; the Auditor can verify the Treasurer's entry and add two receipts at once.
+    await saveWorkspace(entryWith(created, { review: 'Verified' }), 1, treasurer, [], 403)
+    const secondReceipt = crypto.randomUUID()
+    const history = [{ id: 'h1', at: new Date().toISOString(), detail: 'Auditor: Verified' }]
+    const reviewed = entryWith(created, { review: 'Verified', history,
+      receipts: [{ id: receiptId, items: [0] }, { id: secondReceipt, items: [0, 1] }] })
+    assert.equal((await saveWorkspace(reviewed, 1, auditor, [[workspaceEntryId, receiptId], [workspaceEntryId, secondReceipt]])).revision, 2)
     const freshSession = await login('treasurer')
     const [{ statement: saved, revision }] = await read('statements', freshSession)
     assert.equal(revision, 2)
     assert.equal(saved.entries[0].review, 'Verified')
-    assert.deepEqual(saved.entries[0].receiptItemIndexes, [0])
-    assert.equal(saved.entries[0].receipt.name, 'paper.pdf')
+    assert.deepEqual(saved.entries[0].receipts.map(({ name, items }) => [name, items]), [['paper.pdf', [0]], ['paper.pdf', [0, 1]]])
     assert.deepEqual(await read('receipt-metrics', freshSession), {
-      enabled: true, bytesUsed: Buffer.byteLength('%PDF-1.4\n'), fileCount: 1,
+      enabled: true, bytesUsed: 2 * Buffer.byteLength('%PDF-1.4\n'), fileCount: 2,
       storageLimit: 200_000_000, fileLimit: 1_000_000,
     })
-    const savedReceipt = 'statements/' + workspaceId + '/' + workspaceEntryId
+    const savedReceipt = 'statements/' + workspaceId + '/' + workspaceEntryId + '/' + receiptId
     const search = 'statements/' + workspaceId + '/search?q='
     await call(search + 'paper', { status: 401 })
     assert.deepEqual(await read(search + 'PaPeR', freshSession), { ids: [workspaceEntryId] })
     assert.deepEqual(await read(search + 'missing-item', freshSession), { ids: [] })
     await call(savedReceipt, { status: 401 })
     assert.equal(await (await call(savedReceipt, { cookie: freshSession })).text(), '%PDF-1.4\n')
-    await saveWorkspace(workspace, 1, treasurer, false, 409)
-    await saveWorkspace({ ...reviewed, name: 'Unauthorized name' }, 2, auditor, false, 403)
-    await saveWorkspace({ ...reviewed, entries: [{ ...reviewed.entries[0], items: [{ name: 'Changed', quantity: 1, price: 100 }] }] },
-      2, treasurer, false, 403)
+    await saveWorkspace(workspace, 1, treasurer, [], 409)
+
+    // Posted amounts, audit history and cash counts cannot be rewritten.
+    await saveWorkspace(entryWith(saved, { items: saved.entries[0].items.map((item) => ({ ...item, price: 100 })) }), 2, treasurer, [], 403)
+    await saveWorkspace(entryWith(saved, { history: [] }), 2, auditor, [], 403)
+    // Linking an item to an allotted item is allowed after posting.
+    const linked = entryWith(saved, { items: saved.entries[0].items.map((item) => ({ ...item, planId })) })
+    assert.equal((await saveWorkspace(linked, 2, treasurer)).revision, 3)
+    const counted = { ...linked, counts: [{ id: crypto.randomUUID(), account: 'Cash', day, expected: 95000, actual: 94000, notes: 'Short' }] }
+    assert.equal((await saveWorkspace(counted, 3, treasurer)).revision, 4)
+    await saveWorkspace({ ...counted, counts: [] }, 4, treasurer, [], 403)
+
+    // The Auditor can record entries now, but cannot verify their own.
+    const own = { ...workspace.entries[0], id: crypto.randomUUID(), eventId: '', category: '', review: undefined }
+    const withOwn = { ...counted, entries: [...counted.entries, own] }
+    assert.equal((await saveWorkspace(withOwn, 4, auditor)).revision, 5)
+    const [{ statement: latest }] = await read('statements', auditor)
+    assert.equal(latest.entries[1].createdBy, 'auditor')
+    await saveWorkspace({ ...latest, entries: [latest.entries[0], { ...latest.entries[1], review: 'Verified' }] }, 5, auditor, [], 403)
+
     await db.prepare('UPDATE statement_receipt_usage SET bytes_used = ? WHERE id = 1').bind(200_000_000).run()
-    await saveWorkspace({ ...workspace, id: crypto.randomUUID() }, 0, treasurer, true, 409)
+    const quotaId = crypto.randomUUID()
+    await saveWorkspace({ ...entryWith(workspace, { receipts: [{ id: receiptId, items: [0] }] }), id: quotaId }, 0, treasurer,
+      [[workspaceEntryId, receiptId]], 409)
     assert.equal((await read('statements', treasurer)).length, 1)
     const deleteForm = new FormData()
-    deleteForm.set('revision', '2')
+    deleteForm.set('revision', '5')
     deleteForm.set('delete', 'yes')
-    await post('statements/' + workspaceId, deleteForm, treasurer, 200)
+    await post('statements/' + workspaceId, deleteForm, auditor, 200)
     assert.deepEqual(await read('statements', treasurer), [])
     await call(savedReceipt, { cookie: treasurer, status: 404 })
+    assert.equal((await read('receipt-metrics', treasurer)).fileCount, 0)
     await post('logout', {}, treasurer, 200)
-    await call('accounts', { cookie: treasurer, status: 401 })
+    await call('statements', { cookie: treasurer, status: 401 })
     await post('password', { currentPassword: password, newPassword: randomBytes(24).toString('hex') }, auditor, 200)
-    await call('accounts', { cookie: auditor, status: 401 })
+    await call('statements', { cookie: auditor, status: 401 })
   } finally {
     await worker.dispose()
   }

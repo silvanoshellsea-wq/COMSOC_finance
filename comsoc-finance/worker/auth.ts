@@ -6,6 +6,7 @@ export type RuntimeEnv = Omit<Env, 'RECEIPTS'> & { SETUP_KEY?: string; AUTH_PEPP
 
 const encoder = new TextEncoder()
 const sessionAge = 8 * 60 * 60
+const rememberedAge = 30 * 24 * 60 * 60
 
 function hex(bytes: ArrayBuffer | Uint8Array) {
   return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('')
@@ -102,21 +103,24 @@ export async function authRoute(request: Request, env: RuntimeEnv, path: string,
     const record = await db.prepare('SELECT * FROM users WHERE username = ?').bind(username).first<Credential>()
     const now = Date.now()
     const expired = now - 15 * 60 * 1000
+    // Per address, so a stranger cannot lock out the real user.
+    const throttle = (request.headers.get('CF-Connecting-IP') ?? '') + ':' + (record?.username ?? '_unknown')
     const attempt = await db.prepare(`INSERT INTO auth_attempts VALUES (?, ?, 1)
       ON CONFLICT(username) DO UPDATE SET
         attempts = CASE WHEN started_at < ? THEN 1 ELSE attempts + 1 END,
         started_at = CASE WHEN started_at < ? THEN excluded.started_at ELSE started_at END
-      RETURNING attempts`).bind(record?.username ?? '_unknown', now, expired, expired).first<{ attempts: number }>()
+      RETURNING attempts`).bind(throttle, now, expired, expired).first<{ attempts: number }>()
     if (attempt && attempt.attempts > 10) throw new HttpError(429, 'Too many sign-in attempts. Try again in 15 minutes.')
     const computed = await passwordHash(password, record?.salt ?? '00000000000000000000000000000000', env.AUTH_PEPPER)
     if (!record || !equal(computed, record.password_hash)) throw new HttpError(401, 'Invalid username or password.')
     const token = hex(crypto.getRandomValues(new Uint8Array(32)))
+    const age = body.remember === 'on' ? rememberedAge : sessionAge
     await db.batch([
-      db.prepare('DELETE FROM auth_attempts WHERE username = ?').bind(record.username),
+      db.prepare('DELETE FROM auth_attempts WHERE username = ? OR started_at < ?').bind(throttle, expired),
       db.prepare('DELETE FROM sessions WHERE expires_at <= ?').bind(Date.now()),
-      db.prepare('INSERT INTO sessions VALUES (?, ?, ?)').bind(await hash(token), record.id, Date.now() + sessionAge * 1000),
+      db.prepare('INSERT INTO sessions VALUES (?, ?, ?)').bind(await hash(token), record.id, Date.now() + age * 1000),
     ])
-    return json({ ok: true }, 200, { 'Set-Cookie': cookie(request, token, sessionAge) })
+    return json({ ok: true }, 200, { 'Set-Cookie': cookie(request, token, age) })
   }
 
   if (request.method === 'POST' && path === '/api/logout') {

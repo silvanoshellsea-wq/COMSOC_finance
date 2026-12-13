@@ -2,11 +2,14 @@ import type { RuntimeEnv, User } from './auth.js'
 import { HttpError, json } from './http.js'
 import { receiptFileLimit } from './receiptMetrics.js'
 import { matchesLedgerEntry } from '../src/ledgerSearch.js'
+import { maxReceipts, stampCreator } from '../src/statementModel.js'
 import type { Entry, Statement } from '../src/statementModel.js'
 
-type Receipt = { key: string; name: string; type: string }
-type StoredEntry = Omit<Entry, 'receipt'> & { receipt?: Receipt }
+type StoredReceipt = { id: string; key: string; name: string; type: string; items: number[]; number?: string }
+type StoredEntry = Omit<Entry, 'receipts'> & { receipts?: StoredReceipt[] }
 type StoredStatement = Omit<Statement, 'entries'> & { entries: StoredEntry[] }
+// Statements saved before multiple receipts held one receipt per entry.
+type LegacyEntry = StoredEntry & { receipt?: Omit<StoredReceipt, 'id' | 'items'>; receiptItemIndexes?: number[] }
 type RecordRow = { revision: number; data: string; deleted: number }
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
@@ -18,7 +21,22 @@ const integer = (value: number, min = 0, max = 999_999_999_999) => Number.isSafe
 const account = (value: unknown) => value === 'Cash' || value === 'GCash'
 const day = (value: unknown) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
   !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value
-const unique = (ids: string[]) => new Set(ids).size === ids.length
+const unique = (ids: unknown[]) => new Set(ids).size === ids.length
+const maxPrice = 9_999_999_999
+const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right)
+const startsWith = (before: unknown[], after: unknown[]) => same(after.slice(0, before.length), before)
+const withoutPlans = (items: Entry['items']) => items.map(({ planId: _planId, ...item }) => item)
+
+function load(data: string) {
+  const statement = JSON.parse(data) as StoredStatement
+  for (const entry of statement.entries as LegacyEntry[]) {
+    if (!entry.receipt) continue
+    entry.receipts = [{ id: entry.id, ...entry.receipt, items: entry.receiptItemIndexes ?? entry.items.map((_, index) => index) }]
+    delete entry.receipt
+    delete entry.receiptItemIndexes
+  }
+  return statement
+}
 
 function valid(data: StoredStatement, id: string) {
   try {
@@ -32,7 +50,7 @@ function valid(data: StoredStatement, id: string) {
       event.categories.every((category) => text(category, 80) && category.trim()) && unique(event.categories) &&
       Array.isArray(event.plans) && unique(event.plans.map((plan) => plan.id)) && event.plans.every((plan) =>
         isId(plan.id) && event.categories.includes(plan.category) && text(plan.name, 150) && plan.name.trim() &&
-        integer(plan.quantity, 1, 999) && integer(plan.price) && typeof plan.cancelled === 'boolean') &&
+        integer(plan.quantity, 1, 999) && integer(plan.price, 0, maxPrice) && typeof plan.cancelled === 'boolean') &&
       (event.budget === null || event.plans.reduce((sum, plan) =>
         sum + (plan.cancelled ? 0 : plan.quantity * plan.price), 0) <= event.budget))) return false
     if (!data.entries.every((entry) => {
@@ -45,13 +63,19 @@ function valid(data: StoredStatement, id: string) {
         text(entry.category, 500) && text(entry.person, 120) && entry.person.trim() && text(entry.notes, 500) &&
         Array.isArray(entry.items) && entry.items.length > 0 && entry.items.length <= 25 &&
         entry.items.every((item) => text(item.name, 150) && item.name.trim() && integer(item.quantity, 1, 999) &&
-          integer(item.price, 1) && (item.account === undefined || (entry.kind === 'Expense' && entry.status === 'Paid' && account(item.account))) &&
+          integer(item.price, 1, maxPrice) && (item.account === undefined || (entry.kind === 'Expense' && entry.status === 'Paid' && account(item.account))) &&
           (!item.planId || event?.plans.some((plan) => plan.id === item.planId && plan.category === entry.category))) &&
         (!entry.settles || data.entries.some((row) => row.id === entry.settles && row.kind === 'Expense' && row.status !== 'Paid')) &&
         (!entry.reverses || data.entries.some((row) => row.id === entry.reverses && row.status === 'Paid' && !row.reverses)) &&
         (entry.review === undefined || entry.review === 'Verified' || entry.review === 'Flagged') &&
-        (entry.receiptItemIndexes === undefined || (Array.isArray(entry.receiptItemIndexes) &&
-          entry.receiptItemIndexes.length > 0 && entry.receiptItemIndexes.every((position) => integer(position, 0, entry.items.length - 1))))
+        (entry.createdBy === undefined || text(entry.createdBy, 100)) &&
+        (entry.history === undefined || (Array.isArray(entry.history) && entry.history.length <= 200 && entry.history.every((event) =>
+          text(event.id, 100) && text(event.at, 40) && text(event.detail, 500)))) &&
+        (entry.receipts === undefined || (Array.isArray(entry.receipts) && entry.receipts.length <= maxReceipts &&
+          unique(entry.receipts.map((receipt) => receipt.id)) && entry.receipts.every((receipt) => isId(receipt.id) &&
+            (receipt.number === undefined || text(receipt.number, 60)) &&
+            Array.isArray(receipt.items) && receipt.items.length > 0 && unique(receipt.items) &&
+            receipt.items.every((position) => integer(position, 0, entry.items.length - 1)))))
     })) return false
     const entries = new Map(data.entries.map((entry) => [entry.id, entry]))
     const reversals = data.entries.flatMap((entry) => entry.reverses ? [entry.reverses] : [])
@@ -63,7 +87,7 @@ function valid(data: StoredStatement, id: string) {
         const original = entries.get(entry.reverses)!
         return !entry.settles && entry.status === 'Paid' && entry.day >= original.day && Boolean(entry.notes.trim()) &&
           entry.kind === original.kind && entry.account === original.account && entry.eventId === original.eventId &&
-          entry.category === original.category && JSON.stringify(entry.items) === JSON.stringify(original.items)
+          entry.category === original.category && same(withoutPlans(entry.items), withoutPlans(original.items))
       }
       if (entry.settles) {
         const obligation = entries.get(entry.settles)!
@@ -82,24 +106,24 @@ function valid(data: StoredStatement, id: string) {
 }
 
 function canUpdate(next: StoredStatement, previous: StoredStatement, user: User) {
-  const immutable = ({ person: _person, notes: _notes, history: _history, review: _review,
-    receipt: _receipt, receiptItemIndexes: _receiptItemIndexes, ...entry }: StoredEntry) => entry
-  const changes = new Map(next.entries.map((entry) => [entry.id, entry]))
+  // Posted amounts stay fixed; only the allotted-item link of an item may change.
+  const posted = ({ person: _person, notes: _notes, history: _history, review: _review, receipts: _receipts, items, ...entry }: StoredEntry) =>
+    ({ ...entry, items: withoutPlans(items) })
+  const before = new Map(previous.entries.map((entry) => [entry.id, entry]))
+  const after = new Map(next.entries.map((entry) => [entry.id, entry]))
+  if (next.opening.Cash !== previous.opening.Cash || next.opening.GCash !== previous.opening.GCash ||
+      !startsWith(previous.counts ?? [], next.counts ?? [])) return false
   if (!previous.entries.every((entry) => {
-    const changed = changes.get(entry.id)
-    return changed && JSON.stringify(immutable(changed)) === JSON.stringify(immutable(entry))
+    const changed = after.get(entry.id)
+    return changed && same(posted(changed), posted(entry)) && startsWith(entry.history ?? [], changed.history ?? [])
   })) return false
-  if (user.role === 'treasurer') {
-    if (next.opening.Cash !== previous.opening.Cash || next.opening.GCash !== previous.opening.GCash) return false
-    if (!previous.archived) return true
-    return JSON.stringify(next.entries) === JSON.stringify(previous.entries.map(({ receipt: _receipt, ...entry }) => entry)) &&
-      JSON.stringify(next.events) === JSON.stringify(previous.events) &&
-      JSON.stringify(next.counts) === JSON.stringify(previous.counts)
-  }
-  const strip = ({ entries, ...statement }: StoredStatement) => ({
-    ...statement, entries: entries.map(({ receipt: _receipt, receiptItemIndexes: _items, review: _review, history: _history, ...entry }) => entry),
-  })
-  return !previous.archived && JSON.stringify(strip(next)) === JSON.stringify(strip(previous))
+  // Only the Auditor verifies or flags, and never an entry they recorded.
+  if (!next.entries.every((entry) => entry.review === before.get(entry.id)?.review ||
+    (user.role === 'auditor' && entry.createdBy !== user.id))) return false
+  if (!previous.archived) return true
+  const frozen = ({ entries, events, counts }: StoredStatement) =>
+    JSON.stringify({ entries: entries.map(({ receipts: _receipts, ...entry }) => entry), events, counts })
+  return frozen(next) === frozen(previous)
 }
 
 function supported(file: File, bytes: Uint8Array) {
@@ -117,31 +141,33 @@ export async function statementRoute(request: Request, env: RuntimeEnv, path: st
     const rows = await env.DB.prepare('SELECT revision, data FROM financial_statements WHERE deleted = 0 ORDER BY rowid')
       .all<RecordRow>()
     return json(rows.results.map(({ revision, data }) => {
-      const statement = JSON.parse(data) as StoredStatement
+      const statement = load(data)
       return {
         revision,
         statement: {
           ...statement,
-          entries: statement.entries.map(({ receipt, ...entry }) => ({
-            ...entry, receipt: receipt && { name: receipt.name, type: receipt.type },
+          entries: statement.entries.map(({ receipts, ...entry }) => ({
+            ...entry, receipts: receipts?.map(({ id, name, type, items, number }) => ({ id, name, type, items, number })),
           })),
         },
       }
     }))
   }
-  const [, , , id, entryId] = path.split('/')
-  if (!isId(id) || (entryId && entryId !== 'search' && !isId(entryId))) return null
+  const [, , , id, entryId, receiptId, extra] = path.split('/')
+  const searching = entryId === 'search' && receiptId === undefined
+  const receiptPath = isId(entryId) && isId(receiptId)
+  if (!isId(id) || extra !== undefined || (entryId !== undefined && !searching && !receiptPath)) return null
   const row = await env.DB.prepare('SELECT revision, data, deleted FROM financial_statements WHERE id = ?').bind(id).first<RecordRow>()
-  const previous = row && !row.deleted ? JSON.parse(row.data) as StoredStatement : undefined
-  if (entryId === 'search' && request.method === 'GET') {
+  const previous = row && !row.deleted ? load(row.data) : undefined
+  if (searching && request.method === 'GET') {
     if (!previous) throw new HttpError(404, 'Statement not found.')
     const query = new URL(request.url).searchParams.get('q')?.trim().toLowerCase() ?? ''
     if (query.length > 120) throw new HttpError(400, 'Search text is too long.')
     const names = new Map(previous.events.map((event) => [event.id, event.name]))
     return json({ ids: previous.entries.filter((entry) => matchesLedgerEntry(entry, names.get(entry.eventId), query)).map(({ id }) => id) })
   }
-  if (entryId && request.method === 'GET') {
-    const receipt = previous?.entries.find((entry) => entry.id === entryId)?.receipt
+  if (receiptPath && request.method === 'GET') {
+    const receipt = previous?.entries.find((entry) => entry.id === entryId)?.receipts?.find((file) => file.id === receiptId)
     if (!receipt) throw new HttpError(404, 'Receipt not found.')
     const databaseFile = receipt.key.startsWith('d1:') ? await env.DB.prepare(
       'SELECT contents FROM statement_receipt_files WHERE object_key = ? AND statement_id = ?',
@@ -154,19 +180,25 @@ export async function statementRoute(request: Request, env: RuntimeEnv, path: st
       'Content-Disposition': 'attachment',
     } })
   }
-  if (entryId || request.method !== 'POST') return null
+  if (entryId !== undefined || request.method !== 'POST') return null
   if (row?.deleted) throw new HttpError(409, 'This statement was deleted.')
   const contentLength = Number(request.headers.get('Content-Length'))
-  if (contentLength > 6 * 1024 * 1024) throw new HttpError(413, 'The update is too large.')
+  if (contentLength > 25 * 1024 * 1024) throw new HttpError(413, 'The update is too large. Attach fewer receipts at once.')
   let form: FormData
   try { form = await request.formData() } catch { throw new HttpError(400, 'Invalid statement update.') }
   const revision = Number(form.get('revision'))
   if (!integer(revision) || revision !== (row?.revision ?? 0)) throw new HttpError(409, 'The statement changed in another tab. Reload before saving.')
   if (form.get('delete') === 'yes') {
-    if (user.role !== 'treasurer') throw new HttpError(403, 'Only a Treasurer can delete statements.')
-    const result = await env.DB.prepare('UPDATE financial_statements SET deleted = 1, revision = revision + 1, updated_by = ? WHERE id = ? AND revision = ?')
-      .bind(user.id, id, revision).run()
+    const [result] = await env.DB.batch([
+      env.DB.prepare('UPDATE financial_statements SET deleted = 1, revision = revision + 1, updated_by = ? WHERE id = ? AND revision = ?')
+        .bind(user.id, id, revision),
+      // Frees receipt storage only when the statement row above was actually marked deleted.
+      env.DB.prepare(`DELETE FROM statement_receipt_files WHERE statement_id = ?
+        AND EXISTS (SELECT 1 FROM financial_statements WHERE id = ? AND deleted = 1)`).bind(id, id),
+    ])
     if (!result.meta.changes) throw new HttpError(409, 'The statement changed in another tab.')
+    const stored = await env.RECEIPTS?.list({ prefix: 'statements/' + id + '/' })
+    if (stored?.objects.length) await env.RECEIPTS?.delete(stored.objects.map(({ key }) => key))
     return json({ revision: revision + 1 })
   }
   const payload = form.get('statement')
@@ -174,7 +206,8 @@ export async function statementRoute(request: Request, env: RuntimeEnv, path: st
   let data: StoredStatement
   try { data = JSON.parse(payload) } catch { throw new HttpError(400, 'Invalid statement data.') }
   if (!valid(data, id)) throw new HttpError(400, 'Check the statement fields and amounts.')
-  if (previous ? !canUpdate(data, previous, user) : user.role !== 'treasurer') {
+  data = stampCreator(data, previous, user.id)
+  if (previous && !canUpdate(data, previous, user)) {
     throw new HttpError(403, 'Your role cannot make this change or the update rewrites posted entries.')
   }
   const previousEntries = new Map(previous?.entries.map((entry) => [entry.id, entry]))
@@ -182,12 +215,12 @@ export async function statementRoute(request: Request, env: RuntimeEnv, path: st
   const inDatabase = env.D1_RECEIPTS === 'enabled'
   const fileLimit = inDatabase ? receiptFileLimit : 5 * 1024 * 1024
   for (const entry of data.entries) {
-    const file = form.get('receipt:' + entry.id)
-    const existing = previousEntries.get(entry.id)?.receipt
-    if (existing) {
-      entry.receipt = existing
-      entry.receiptItemIndexes = previousEntries.get(entry.id)?.receiptItemIndexes
-    } else if (file instanceof File) {
+    // Saved receipts never change; only new ones that arrive with a file are added.
+    const kept = previousEntries.get(entry.id)?.receipts ?? []
+    const receipts = [...kept]
+    for (const { id: receiptId, items, number } of entry.receipts ?? []) {
+      const file = form.get('receipt:' + entry.id + ':' + receiptId)
+      if (kept.some((receipt) => receipt.id === receiptId) || !(file instanceof File)) continue
       if (!inDatabase && !env.RECEIPTS) throw new HttpError(403, 'Receipt uploads are disabled for this installation.')
       if (!file.size || file.size > fileLimit || !text(file.name, 255)) {
         throw new HttpError(400, inDatabase ? 'Choose a receipt of 1 MB or less.' : 'Choose a receipt under 5 MB.')
@@ -195,12 +228,12 @@ export async function statementRoute(request: Request, env: RuntimeEnv, path: st
       const buffer = await file.arrayBuffer()
       if (!supported(file, new Uint8Array(buffer))) throw new HttpError(415, 'Choose a supported image or PDF.')
       const key = (inDatabase ? 'd1:' : 'statements/' + id + '/') + crypto.randomUUID()
-      entry.receipt = { key, name: file.name, type: file.type }
+      receipts.push({ id: receiptId, key, name: file.name, type: file.type, items, number: number?.trim() || undefined })
       uploads.push({ key, buffer })
-    } else {
-      delete entry.receipt
-      delete entry.receiptItemIndexes
     }
+    if (receipts.length > maxReceipts) throw new HttpError(400, 'Attach up to ' + maxReceipts + ' receipts per transaction.')
+    if (receipts.length) entry.receipts = receipts
+    else delete entry.receipts
   }
   const update = row
     ? env.DB.prepare(`UPDATE financial_statements SET data = ?, revision = revision + 1, updated_by = ?, updated_at = CURRENT_TIMESTAMP
